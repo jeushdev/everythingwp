@@ -4,5 +4,6 @@ pub mod address;
 pub mod cache;
 pub mod google;
 pub mod html;
+pub mod server;
 pub mod site_health;
 pub mod wp_login;

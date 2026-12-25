@@ -58,8 +58,9 @@ fn questions() -> Outcome {
     eprintln!("  1  Nothing more. Test the address only");
     eprintln!("  2  The WordPress dashboard. You save two pages, and nothing is typed on the site");
     eprintln!("  3  A WordPress administrator login, with a password made for this one use");
+    eprintln!("  4  The hosting server, over SSH");
     loop {
-        match ask("Type 1, 2 or 3 (Enter for 1):").as_deref() {
+        match ask("Type 1, 2, 3 or 4 (Enter for 1):").as_deref() {
             None | Some("" | "1") => break,
             Some("2") => {
                 dashboard(&mut args)?;
@@ -77,6 +78,15 @@ fn questions() -> Outcome {
                 }
                 break;
             }
+            Some("4") => {
+                args.ssh =
+                    ask("The name you type after ssh, such as myclient or user@example.com:").filter(|s| !s.is_empty());
+                if args.ssh.is_some() {
+                    args.ssh_folder = ask("The folder that holds WordPress on the server (Enter to look for it):")
+                        .filter(|s| !s.is_empty());
+                }
+                break;
+            }
             Some(_) => {}
         }
     }
@@ -84,6 +94,8 @@ fn questions() -> Outcome {
     if secrets::google_key().is_none() {
         eprintln!("\nGoogle's speed test is left out, because no key is saved. It's free, and");
         eprintln!("this shows how to get one: everythingwp explain google-key");
+    } else {
+        args.design = yes("\nAdd a design section, such as hard-to-read text and small buttons?");
     }
     args.client = ask("\nThe client's name for the report (Enter to leave it out):").filter(|s| !s.is_empty());
     eprintln!();

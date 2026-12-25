@@ -10,6 +10,7 @@ pub mod collect;
 pub mod compare;
 pub mod config;
 pub mod custom;
+pub mod design;
 pub mod facts;
 pub mod net;
 pub mod report;

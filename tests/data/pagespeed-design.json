@@ -1,0 +1,187 @@
+{
+ "lighthouseResult": {
+  "lighthouseVersion": "13.9.1",
+  "categories": {
+   "performance": {
+    "score": 0.97
+   }
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "id": "largest-contentful-paint",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 606.9889
+   },
+   "first-contentful-paint": {
+    "id": "first-contentful-paint",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 606.9889
+   },
+   "total-blocking-time": {
+    "id": "total-blocking-time",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0
+   },
+   "cumulative-layout-shift": {
+    "id": "cumulative-layout-shift",
+    "score": 0.88,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0.1053496086892494,
+    "details": {
+     "items": [
+      {}
+     ]
+    }
+   },
+   "total-byte-weight": {
+    "id": "total-byte-weight",
+    "score": 1,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 1531,
+    "details": {
+     "items": [
+      {},
+      {}
+     ]
+    }
+   },
+   "color-contrast": {
+    "id": "color-contrast",
+    "score": 0,
+    "scoreDisplayMode": "binary",
+    "details": {
+     "items": [
+      {},
+      {}
+     ]
+    }
+   },
+   "target-size": {
+    "id": "target-size",
+    "score": 0,
+    "scoreDisplayMode": "binary",
+    "details": {
+     "items": [
+      {},
+      {},
+      {}
+     ]
+    }
+   },
+   "viewport-insight": {
+    "id": "viewport-insight",
+    "score": 0.5,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 0,
+    "metricSavings": {
+     "INP": 0
+    },
+    "details": {
+     "items": [
+      {}
+     ]
+    }
+   },
+   "lcp-breakdown-insight": {
+    "id": "lcp-breakdown-insight",
+    "score": 1,
+    "scoreDisplayMode": "informative",
+    "metricSavings": {
+     "LCP": 0
+    },
+    "details": {
+     "items": [
+      {
+       "type": "table",
+       "headings": [
+        {
+         "key": "label",
+         "valueType": "text",
+         "label": "Subpart"
+        },
+        {
+         "key": "duration",
+         "valueType": "ms",
+         "label": "Duration"
+        }
+       ],
+       "items": [
+        {
+         "subpart": "timeToFirstByte",
+         "label": "Time to first byte",
+         "duration": 8.995
+        },
+        {
+         "subpart": "elementRenderDelay",
+         "label": "Element render delay",
+         "duration": 34.5
+        }
+       ]
+      },
+      {
+       "type": "node",
+       "lhId": "page-0-P",
+       "path": "1,HTML,1,BODY,2,P",
+       "selector": "body > p",
+       "boundingRect": {
+        "top": 496,
+        "bottom": 514,
+        "left": 8,
+        "right": 972,
+        "width": 964,
+        "height": 18
+       },
+       "snippet": "<p style=\"color:#bbb;background:#fff\">",
+       "nodeLabel": "Pale text that nobody can read, in a full sentence."
+      }
+     ]
+    }
+   },
+   "image-delivery-insight": {
+    "id": "image-delivery-insight",
+    "score": 1,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 0,
+    "metricSavings": {
+     "FCP": 0,
+     "LCP": 0
+    }
+   },
+   "render-blocking-insight": {
+    "id": "render-blocking-insight",
+    "score": 1,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 0,
+    "metricSavings": {
+     "FCP": 0,
+     "LCP": 0
+    }
+   },
+   "lcp-discovery-insight": {
+    "id": "lcp-discovery-insight",
+    "score": null,
+    "scoreDisplayMode": "notApplicable"
+   },
+   "document-latency-insight": {
+    "id": "document-latency-insight",
+    "score": 1,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 0,
+    "metricSavings": {
+     "FCP": 0,
+     "LCP": 0
+    },
+    "details": {
+     "items": [
+      {},
+      {},
+      {}
+     ]
+    }
+   }
+  }
+ }
+}

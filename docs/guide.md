@@ -49,7 +49,7 @@ Open the program, or type `everythingwp`. It asks for:
 
 1. The website address.
 2. Other pages to test. For a shop, add `/cart/`. A fast home page can hide a slow cart.
-3. What else you can open: nothing, the WordPress dashboard, or a WordPress login.
+3. What else you can open: nothing, the WordPress dashboard, a WordPress login, or SSH.
 4. The client's name for the report.
 
 Then it runs and opens the report. It changes nothing on the site.
@@ -116,6 +116,19 @@ everythingwp login example.com
 It opens WordPress's own page for making an application password, uses the password once, and
 deletes it from the site. Then it prints the audit command to run next. The site must use HTTPS.
 
+### The hosting server
+
+This is for people who already use SSH or a terminal in their hosting panel. It adds the
+server's load and memory, free disk space, repeated PHP errors and old data in the database.
+
+```
+everythingwp audit example.com --ssh myclient
+```
+
+`myclient` is whatever you type after `ssh`. Without SSH, you can run the script yourself:
+`everythingwp explain server` shows how. The script only reads. To see it first, run
+`everythingwp server-script`.
+
 ### A free Google key
 
 Google's test adds a score, the full weight of the page, and what real visitors get.
@@ -127,6 +140,10 @@ everythingwp key set
 
 Later audits use the key by themselves. Add `--no-google` to leave it out, or `--desktop` to
 test as a computer instead of a phone. Google receives the address of each page you audit.
+
+Add `--design` for an extra section about four things Google's test can measure: text that's hard
+to read, buttons too small to tap, whether the page is set up for phones, and content that jumps
+while loading. It measures. It doesn't judge taste, and it never changes the likely cause.
 
 ## Your brand
 

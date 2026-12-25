@@ -15,7 +15,7 @@ Only the latest version gets fixes.
 - A website that can put working code or links in a report
 - A password, key or security code that ends up in a report, a saved audit, a message or a log
 - A password sent without encryption, or to another address
-- Anything that changes the site being audited
+- Anything that changes the site being audited, including the server script
 
 ## What the program does to stay safe
 

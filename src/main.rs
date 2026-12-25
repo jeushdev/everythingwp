@@ -34,6 +34,8 @@ enum Command {
     Brand(app::brand::Args),
     /// Teach an AI agent to use everythingwp
     Skill(app::skill::Args),
+    /// Print the script that collects facts on the hosting server
+    ServerScript(app::server::Args),
     /// Show how to get each kind of access
     Explain {
         /// What to explain
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
         Some(Command::Report(a)) => app::saved::run_report(a),
         Some(Command::Brand(a)) => app::brand::run(a),
         Some(Command::Skill(a)) => app::skill::run(a),
+        Some(Command::ServerScript(a)) => app::server::run(a),
         Some(Command::Explain { topic }) => app::explain::run(topic),
         None => app::guided::run(),
     };

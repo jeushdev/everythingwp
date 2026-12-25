@@ -298,7 +298,7 @@ fn googles_answers_are_used_and_the_key_never_leaks() {
         });
         let s = site(|_, c| page(c, "<p>hello</p>"));
         let r = run_env(
-            &["audit", &format!("http://127.0.0.1:{}/", s.port), "--allow-private"],
+            &["audit", &format!("http://127.0.0.1:{}/", s.port), "--allow-private", "--design"],
             &[
                 ("EVERYTHINGWP_TEST_GOOGLE", format!("http://127.0.0.1:{}", google.port)),
                 ("EVERYTHINGWP_GOOGLE_KEY", KEY.into()),
@@ -318,6 +318,7 @@ fn googles_answers_are_used_and_the_key_never_leaks() {
         r#"{"record":{"metrics":{"largest_contentful_paint":{"percentiles":{"p75":3300}},"cumulative_layout_shift":{"percentiles":{"p75":"0.02"}}}}}"#,
     );
     let html = good.file("report-technical.html");
+    assert!(html.contains("Small buttons and links"));
     assert!(html.contains("76") && html.contains("3.3 s"));
     let bad =
         run_with(400, r#"{"error":{"details":[{"reason":"API_KEY_INVALID"}],"message":"AIzaTESTKEY1234567890"}}"#, "");

@@ -27,6 +27,8 @@ everythingwp audit example.com --json --no-questions
 - `--from "Manila"` says where the test was run, if the person has told you.
 - `--checks FILE` adds the person's own checks. `everythingwp explain custom-checks` shows how
   to write one, and you can help them write it.
+- `--design` adds a section on hard-to-read text, small buttons, phone setup and content that
+  jumps. It needs a saved Google key. Use it when the person asks about design.
 - An audit of one page usually takes under a minute. With a saved Google key it also runs
   Google's speed test, which can take a minute more for each page. `--no-google` leaves it out.
 
@@ -58,6 +60,11 @@ Never ask for their password.
 
 **Login instead of pages.** If the person prefers it, they run `everythingwp login example.com`
 themselves in their own terminal. It prints where it saved the facts. Then add `--facts FILE`.
+
+**The hosting server.** Only if the person says they use SSH for this site and agrees, add
+`--ssh NAME` with the name they type after `ssh`. It runs one script that only reads, and
+`everythingwp server-script` shows it. If the server holds several sites, the program lists the
+folders. Pick the right one with the person and add `--ssh-folder FOLDER`.
 
 If the program answers that it needs `--same-site`, ask the person whether the files came from
 this website. Add the option only if they say yes.

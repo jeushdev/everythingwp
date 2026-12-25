@@ -69,9 +69,11 @@ Then ask: *"Audit example.com with everythingwp."* For another agent, use
 | The address | Response time, page cache, compression, browser cache, page and image sizes, files that hold the page up, redirects |
 | The WordPress dashboard | PHP, memory, database, plugins, themes, scheduled tasks, debug mode, and WordPress's own security results |
 | A WordPress login | Part of the above, without saving any pages |
+| SSH or a hosting terminal | Server load and memory, disk space, repeated PHP errors, old data in the database |
 | A free Google key | Google's speed test, and what real visitors experience |
 
-`everythingwp explain` followed by `site-health`, `login`, `google-key` or `custom-checks`
+`everythingwp explain` followed by `site-health`, `login`, `server`, `google-key` or
+`custom-checks`
 shows the steps for each.
 
 ## Your data

@@ -57,6 +57,7 @@ pub enum Group {
     Security,
     WorthFixing,
     Upkeep,
+    Design,
 }
 
 impl Group {
@@ -68,6 +69,7 @@ impl Group {
             Group::Security => "Security",
             Group::WorthFixing => "Worth fixing",
             Group::Upkeep => "Upkeep",
+            Group::Design => "Design",
         }
     }
 }
@@ -118,6 +120,8 @@ struct About {
 use Access::{Dashboard, GoogleKey, Login, Server};
 
 const DASH: &[Access] = &[Dashboard, Server];
+/// Settings that belong to the PHP behind the website, which a server command line can't see.
+const ONLY_DASH: &[Access] = &[Dashboard];
 const ANY: &[Access] = &[Dashboard, Login, Server];
 
 macro_rules! about {
@@ -187,22 +191,29 @@ const CHECKS: [About; 24] = [
     ),
     about!("wordpress-version", WordPress, "WordPress version", Some("The latest version (WordPress)"), ANY),
     about!("plugins", WordPress, "Plugins", Some("No updates waiting and no unused plugins (WordPress)"), ANY),
-    about!("theme", WordPress, "Theme", Some("No updates waiting and at most one spare theme (WordPress)"), ANY),
-    about!("memory-limit", WordPress, "Memory limit", Some("256 MB, or 512 MB for shops and page builders"), DASH),
-    about!("debug-mode", WordPress, "Debug mode", Some("Off on live sites (WordPress)"), DASH),
-    about!("scheduled-tasks", WordPress, "Scheduled tasks", Some("Site Health's own result"), DASH),
+    about!(
+        "theme",
+        WordPress,
+        "Theme",
+        Some("No updates waiting and at most one spare theme (WordPress)"),
+        &[Dashboard, Login]
+    ),
+    about!("memory-limit", WordPress, "Memory limit", Some("256 MB, or 512 MB for shops and page builders"), ONLY_DASH),
+    about!("debug-mode", WordPress, "Debug mode", Some("Off on live sites (WordPress)"), ONLY_DASH),
+    about!("scheduled-tasks", WordPress, "Scheduled tasks", Some("Site Health's own result"), ONLY_DASH),
     about!("database-size", Database, "Database size", None, ANY),
     about!("autoloaded-options", Database, "Settings loaded on every page", Some("800 KB (WordPress)"), DASH),
-    about!("object-cache", Database, "Object cache", Some("Site Health's suggestion, a weak clue"), DASH),
+    about!("object-cache", Database, "Object cache", Some("Site Health's suggestion, a weak clue"), ONLY_DASH),
     about!("leftover-data", Database, "Old revisions and expired data", None, &[Server]),
     about!(
         "php-version",
         Hosting,
         "PHP version",
         Some("Supported by PHP's makers. WordPress's hosting team recommends 8.4 or newer"),
-        ANY
+        // A server's command line often runs another PHP than the website, so it can't tell.
+        &[Dashboard, Login]
     ),
-    about!("php-code-cache", Hosting, "PHP code cache", Some("On"), DASH),
+    about!("php-code-cache", Hosting, "PHP code cache", Some("On"), ONLY_DASH),
     about!(
         "server-load",
         Hosting,

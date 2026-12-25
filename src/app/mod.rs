@@ -6,6 +6,7 @@ pub mod explain;
 pub mod guided;
 pub mod login;
 pub mod saved;
+pub mod server;
 pub mod skill;
 
 use crate::report::json::stopped;

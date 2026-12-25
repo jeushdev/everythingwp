@@ -190,7 +190,7 @@ fn results(a: &Audit, version: Version) -> Markup {
                     @if let Some(n) = name { caption { (n) } }
                     thead { tr { th scope="col" { "Check" } th scope="col" { "What we found" } @if tech { th scope="col" { "Limit" } th scope="col" { "Source" } } th scope="col" { "Result" } } }
                     tbody { @for r in rows { tr {
-                        td { (r.name) @if r.area == Area::Custom && pages > 1 { @if let Some(p) = r.page { ", " (a.page_label(p)) } } }
+                        td { (r.name) @if matches!(r.area, Area::Custom | Area::Design) && pages > 1 { @if let Some(p) = r.page { ", " (a.page_label(p)) } } }
                         td { (r.value) @if tech { @if let Some(n) = &r.note { br; span.note { (n) } } } }
                         @if tech { td { (r.limit.as_deref().unwrap_or("None")) } td { (r.source.map_or("", Source::label)) } }
                         td.bad[r.status == Status::Problem] { (status_word(r.status)) }

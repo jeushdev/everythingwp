@@ -78,7 +78,9 @@ fn how(access: Access) -> &'static str {
         Access::GoogleKey => {
             "The person runs `everythingwp key set` themselves, because it asks for a key. Later audits use it."
         }
-        Access::Server => "The person runs the server script on the hosting. Not in this version yet.",
+        Access::Server => {
+            "Only if the person already uses SSH or their hosting's terminal. With SSH, add --ssh HOST. Without it, they run a script and you add --server FILE. Run: everythingwp explain server"
+        }
     }
 }
 

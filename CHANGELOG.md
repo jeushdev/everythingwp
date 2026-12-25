@@ -6,7 +6,9 @@ The first version.
 
 - Audits up to five pages of a site from its address alone.
 - Reads WordPress's Site Health pages, or signs in once with an application password.
+- Collects facts on the hosting server with a script that only reads, by hand or over SSH.
 - Uses Google's speed test and visitor data when you add a free key.
+- Adds a design section on request, from the same Google test.
 - Names the most likely cause of a slow site, how sure it is, and what to fix first.
 - Writes a client report and a technical report with your brand.
 - Compares two audits, before and after.

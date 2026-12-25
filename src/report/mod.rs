@@ -6,7 +6,7 @@ pub mod json;
 pub mod text;
 
 use crate::audit::Audit;
-use crate::checks::{Access, CheckResult, Status};
+use crate::checks::{Access, Area, CheckResult, Status};
 use std::collections::BTreeMap;
 
 /// Checks that didn't run, grouped by what would unlock them. Checks that couldn't run for
@@ -64,8 +64,22 @@ pub fn status_word(s: Status) -> &'static str {
 pub fn tally_sentence(a: &Audit) -> String {
     let t = a.tally;
     let is = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    // Security, design and people's own checks aren't among the 24, so say when they found more.
+    let more = a
+        .results
+        .iter()
+        .filter(|r| matches!(r.area, Area::Security | Area::Design | Area::Custom) && r.status == Status::Problem)
+        .count();
+    let more = match more {
+        0 => String::new(),
+        n => format!(
+            " Outside those {}, {}.",
+            t.total,
+            is(n, "more result needs attention", "more results need attention")
+        ),
+    };
     format!(
-        "{} of {} checks ran. {}, {} and {}.",
+        "{} of {} checks ran. {}, {} and {}.{more}",
         t.ran,
         t.total,
         is(t.problems, "needs attention", "need attention"),

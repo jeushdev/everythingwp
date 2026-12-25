@@ -3,12 +3,12 @@
 use super::login::Collected;
 use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, write, yes};
 use crate::audit::{Audit, new_folder};
-use crate::collect::{address, google, site_health};
+use crate::collect::{address, google, server, site_health};
 use crate::config;
 use crate::facts::{FINAL_URL, FactSet, Facts, GOOGLE, PAGE_CUT, PHP_VERSION, Source, Visit, WORDPRESS_SEEN};
 use crate::net::{Client, guard};
 use crate::report::{html, json, text};
-use crate::{custom, secrets};
+use crate::{custom, design, secrets};
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -31,12 +31,24 @@ pub struct Args {
     /// Facts saved earlier by `everythingwp login`
     #[arg(long, value_name = "FILE", help_heading = "Other access")]
     pub facts: Option<PathBuf>,
+    /// What the server script printed, saved in a file
+    #[arg(long, value_name = "FILE", help_heading = "Hosting server", conflicts_with = "ssh")]
+    pub server: Option<PathBuf>,
+    /// Run the server script over SSH. Use the name you type after ssh
+    #[arg(long, value_name = "NAME", help_heading = "Hosting server")]
+    pub ssh: Option<String>,
+    /// The folder on the server that holds this WordPress, if there are several
+    #[arg(long, value_name = "FOLDER", help_heading = "Hosting server", requires = "ssh")]
+    pub ssh_folder: Option<String>,
     /// Leave out Google's speed test even when a key is saved
     #[arg(long, help_heading = "Other access")]
     pub no_google: bool,
     /// Ask Google to test as a desktop computer instead of a phone
     #[arg(long, help_heading = "Other access")]
     pub desktop: bool,
+    /// Add a design section: hard-to-read text, small buttons, phones and jumping content. Needs a Google key
+    #[arg(long, help_heading = "Other access")]
+    pub design: bool,
     /// Add checks of your own from a text file. See `everythingwp explain custom-checks`
     #[arg(long, value_name = "FILE", help_heading = "Other access")]
     pub checks: Vec<PathBuf>,
@@ -163,6 +175,43 @@ fn dashboard(args: &Args, site: &Url, asking: bool) -> Result<(FactSet, Vec<Stri
     Ok((facts, warnings))
 }
 
+/// Adds what the server script found, from a file or over SSH.
+fn hosting(args: &Args, site: &Url, asking: bool, facts: &mut FactSet, warnings: &mut Vec<String>) -> Result<(), Stop> {
+    let next = "For the steps, run: everythingwp explain server";
+    let needs = |m: String| Stop::new(Exit::Needs, m, next);
+    let text = if let Some(path) = &args.server {
+        let raw = read(path)?;
+        site_health::decode(&raw)
+    } else if let Some(name) = &args.ssh {
+        eprintln!("Running the server script over SSH. It only reads…");
+        server::over_ssh(name, args.ssh_folder.as_deref(), asking).map_err(needs)?
+    } else {
+        return Ok(());
+    };
+    let got = server::read(&text).map_err(needs)?;
+    let host = site.host_str().unwrap_or_default();
+    if let Some(found) = got.host.as_deref().filter(|h| !same_host(h, host) && !args.same_site) {
+        let found = crate::text::clean(found, 80);
+        if !(asking
+            && yes(&format!("The server's WordPress calls itself {found}, not {host}. Is it the same website?")))
+        {
+            return Err(Stop::new(
+                Exit::Needs,
+                format!("The server's WordPress calls itself {found}, not {host}."),
+                "If it's the same website under another address, add --same-site.",
+            ));
+        }
+    }
+    if got.host.is_none() {
+        warnings.push(format!(
+            "The server facts don't say which website they belong to. We took your word that it's {host}."
+        ));
+    }
+    facts.merge(got.facts);
+    warnings.extend(got.warnings);
+    Ok(())
+}
+
 /// Adds facts that the login command saved earlier.
 fn collected(path: &Path, site: &Url, facts: &mut FactSet, warnings: &mut Vec<String>) -> Result<(), Stop> {
     let c = Collected::load(path).map_err(|m| Stop::new(Exit::Usage, m, ""))?;
@@ -229,6 +278,8 @@ pub fn run(args: Args) -> Outcome {
         collected(path, &first, &mut site_facts, &mut warnings)?;
     }
 
+    hosting(&args, &first, asking, &mut site_facts, &mut warnings)?;
+
     let mut named = guard::Named::default();
     if args.allow_private {
         for (url, added) in &list {
@@ -273,7 +324,10 @@ pub fn run(args: Args) -> Outcome {
         );
     }
 
-    let own_results = custom::run(&own_checks, &facts);
+    let mut own_results = custom::run(&own_checks, &facts);
+    if args.design {
+        own_results.extend(design::run(&facts));
+    }
     let used_files = args.info.is_some() || args.status.is_some();
     let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, own_results, warnings);
     audit.proxied = client.proxied();
