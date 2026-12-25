@@ -55,11 +55,12 @@ pub fn run(args: Args) -> Outcome {
     let b = &c.brand;
     let show = |v: &Option<String>| v.clone().unwrap_or("not set".into());
     print_out(&format!(
-        "Name:    {}\nContact: {}\nColour:  {}\nLogo:    {}",
+        "Name:    {}\nContact: {}\nColour:  {}\nLogo:    {}\n\nSettings folder: {}",
         show(&b.name),
         show(&b.contact),
         show(&b.color),
-        if b.logo.is_some() { "set" } else { "not set" }
+        if b.logo.is_some() { "set" } else { "not set" },
+        config::config_dir()?.display()
     ));
     Ok(Exit::Worked)
 }

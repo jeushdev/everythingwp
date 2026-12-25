@@ -6,9 +6,10 @@ rust-version = "1.88"
 description = "Finds out why a WordPress site is slow and writes a report you can hand to a client"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/jeushdev/everythingwp"
 keywords = ["wordpress", "performance", "audit", "site-health", "cli"]
 categories = ["command-line-utilities"]
-exclude = ["practice/", ".github/"]
+exclude = ["practice/", ".github/", "docs/sample-report.html", "docs/sample-report.png", "docs/releasing.md"]
 
 [dependencies]
 base64 = "0.22"

@@ -1,0 +1,14 @@
+# Release notes
+
+## 0.1.0, not released yet
+
+The first version.
+
+- Audits up to five pages of a site from its address alone.
+- Reads WordPress's Site Health pages, or signs in once with an application password.
+- Uses Google's speed test and visitor data when you add a free key.
+- Names the most likely cause of a slow site, how sure it is, and what to fix first.
+- Writes a client report and a technical report with your brand.
+- Compares two audits, before and after.
+- Runs check files that you write yourself.
+- Asks questions when you open it, and has a skill file and JSON output for AI agents.

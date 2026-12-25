@@ -1,0 +1,28 @@
+name: Wrong result
+description: The likely cause or a check was wrong
+labels: [wrong-result]
+body:
+  - type: markdown
+    attributes:
+      value: "This page is public. Leave out client names, site addresses and passwords, unless the site is yours to share."
+  - type: textarea
+    id: said
+    attributes:
+      label: What did everythingwp say?
+      description: Paste the part of summary.md that's wrong.
+    validations: { required: true }
+  - type: textarea
+    id: truth
+    attributes:
+      label: What was the real cause, and how do you know?
+    validations: { required: true }
+  - type: input
+    id: hosting
+    attributes:
+      label: Hosting, cache plugin and CDN, if you know them
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Run: everythingwp --version"
+    validations: { required: true }

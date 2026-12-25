@@ -1,0 +1,80 @@
+name: Release
+
+# Builds the downloads for a version tag and puts them in a draft. A person publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version-rc."*) ;;
+            *) echo "Tag $GITHUB_REF_NAME doesn't match version $version"; exit 1 ;;
+          esac
+      - run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag \
+            --title "everythingwp $GITHUB_REF_NAME" \
+            --notes "See the [release notes](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md) and the [guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide.md) for how to open it."
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: draft
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, file: everythingwp-windows.zip }
+          - { os: macos-latest, target: aarch64-apple-darwin, file: everythingwp-mac-apple.tar.gz }
+          - { os: macos-latest, target: x86_64-apple-darwin, file: everythingwp-mac-intel.tar.gz }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, file: everythingwp-linux.tar.gz }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: everythingwp-linux-arm.tar.gz }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - if: contains(matrix.target, 'musl')
+        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          # Windows computers don't all have Microsoft's C library, so build it in.
+          RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
+      - name: Pack
+        run: |
+          mkdir pack
+          cp LICENSE README.md pack/
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/${{ matrix.target }}/release/everythingwp.exe pack/
+            (cd pack && 7z a ../${{ matrix.file }} .)
+          else
+            cp target/${{ matrix.target }}/release/everythingwp pack/
+            tar czf ${{ matrix.file }} -C pack .
+          fi
+      - uses: actions/attest@v4
+        with:
+          subject-path: ${{ matrix.file }}
+      - run: gh release upload "$GITHUB_REF_NAME" ${{ matrix.file }}
+        env:
+          GH_TOKEN: ${{ github.token }}

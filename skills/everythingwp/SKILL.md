@@ -25,7 +25,10 @@ everythingwp audit example.com --json --no-questions
   the cart page for a shop, because a fast home page can hide a slow cart.
 - `--client "Riverside Bakery"` puts the client's name in the report.
 - `--from "Manila"` says where the test was run, if the person has told you.
-- An audit of one page usually takes under a minute.
+- `--checks FILE` adds the person's own checks. `everythingwp explain custom-checks` shows how
+  to write one, and you can help them write it.
+- An audit of one page usually takes under a minute. With a saved Google key it also runs
+  Google's speed test, which can take a minute more for each page. `--no-google` leaves it out.
 
 This works with the address alone, but it can't see inside WordPress. For the full result, get
 the two Site Health pages first (step 3). Ask the person which they want unless they've said.
@@ -52,6 +55,9 @@ experimental, so go back to the main way if anything looks odd.
 Open only those two pages. Use the two scripts instead of reading the pages. Don't click, type
 or change anything in WordPress. If you see a login page, stop and ask the person to sign in.
 Never ask for their password.
+
+**Login instead of pages.** If the person prefers it, they run `everythingwp login example.com`
+themselves in their own terminal. It prints where it saved the facts. Then add `--facts FILE`.
 
 If the program answers that it needs `--same-site`, ask the person whether the files came from
 this website. Add the option only if they say yes.
@@ -85,6 +91,17 @@ The program prints one JSON object. Progress messages go to stderr.
 4. Give the path of the report.
 
 Don't add causes the program didn't name. If you have a hunch of your own, say it's yours.
+
+## 6. After a fix
+
+Run the same audit again, then:
+
+```
+everythingwp compare example.com --json
+```
+
+It compares the two latest audits of that site. Report only the changes it lists. Small
+differences in time are normal, and it leaves them out. `everythingwp audits` lists saved audits.
 
 ## Rules
 

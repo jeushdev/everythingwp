@@ -1,0 +1,22 @@
+name: Something doesn't work
+description: An error, a crash or a confusing message
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you run, and what happened?
+      description: Paste the command and the message. Leave out client names and addresses.
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your computer
+      options: [Windows, Mac, Linux]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Run: everythingwp --version"
+    validations: { required: true }

@@ -1,0 +1,13 @@
+name: Idea or new check
+description: Something everythingwp should do or check
+labels: [idea]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need, and when does it come up?
+    validations: { required: true }
+  - type: textarea
+    id: check
+    attributes:
+      label: For a new check, what limit would you use, and who recommends it?
