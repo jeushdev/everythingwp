@@ -1,0 +1,45 @@
+use clap::{Parser, Subcommand};
+use everythingwp::app::{self, Exit, Stop};
+use std::process::ExitCode;
+
+/// Finds out why a WordPress site is slow and writes a report you can hand to a client.
+///
+/// Nothing on the site is changed. everythingwp isn't affiliated with WordPress.
+#[derive(Parser)]
+#[command(version, max_term_width = 100)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Audit a website, or up to five of its pages
+    Audit(app::audit::Args),
+    /// Put your name, logo and colour on reports
+    Brand(app::brand::Args),
+    /// Teach an AI agent to use everythingwp
+    Skill(app::skill::Args),
+    /// Show how to get each kind of access
+    Explain {
+        /// What to explain
+        topic: app::explain::Topic,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = matches!(&cli.command, Some(Command::Audit(a)) if a.json);
+    let outcome = match cli.command {
+        Some(Command::Audit(a)) => app::audit::run(a),
+        Some(Command::Brand(a)) => app::brand::run(a),
+        Some(Command::Skill(a)) => app::skill::run(a),
+        Some(Command::Explain { topic }) => app::explain::run(topic),
+        None => Err(Stop::new(Exit::Usage, "Tell everythingwp what to do.", "Try: everythingwp audit example.com")),
+    };
+    let exit = outcome.unwrap_or_else(|stop| {
+        stop.show(json);
+        stop.exit
+    });
+    ExitCode::from(exit as u8)
+}

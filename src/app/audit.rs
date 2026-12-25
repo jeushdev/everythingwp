@@ -1,0 +1,248 @@
+//! `everythingwp audit`: collect facts, run the checks, save the results.
+
+use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, write, yes};
+use crate::audit::{Audit, new_folder};
+use crate::collect::{address, site_health};
+use crate::config;
+use crate::facts::{FactSet, Facts};
+use crate::net::{Client, guard};
+use crate::report::{html, json, text};
+use std::path::{Path, PathBuf};
+use url::Url;
+
+pub const MOST_PAGES: usize = 5;
+
+#[derive(Debug, Default, clap::Args)]
+pub struct Args {
+    /// The website address. Add up to four more pages of the same site, such as /cart/
+    #[arg(required = true, num_args = 1..=MOST_PAGES, value_name = "ADDRESS")]
+    pub addresses: Vec<String>,
+    /// The text copied from Site Health's Info tab
+    #[arg(long, value_name = "FILE", help_heading = "WordPress dashboard")]
+    pub info: Option<PathBuf>,
+    /// The saved Site Health Status page
+    #[arg(long, value_name = "FILE", help_heading = "WordPress dashboard")]
+    pub status: Option<PathBuf>,
+    /// Confirm that the Site Health files came from this website
+    #[arg(long, help_heading = "WordPress dashboard")]
+    pub same_site: bool,
+    /// Print a short result as JSON, for agents and scripts
+    #[arg(long, help_heading = "Output")]
+    pub json: bool,
+    /// Never ask a question. Stop with a message if something is missing
+    #[arg(long, help_heading = "Output")]
+    pub no_questions: bool,
+    /// Save this audit in a folder you choose
+    #[arg(long, value_name = "FOLDER", help_heading = "Output")]
+    pub out: Option<PathBuf>,
+    /// The client's name, shown in the report
+    #[arg(long, value_name = "NAME", help_heading = "Output")]
+    pub client: Option<String>,
+    /// Where you're testing from, shown in the report, such as "Manila, home connection"
+    #[arg(long, value_name = "PLACE", help_heading = "Output")]
+    pub from: Option<String>,
+    /// Open the report when the audit is done
+    #[arg(long, help_heading = "Output", conflicts_with = "no_open")]
+    pub open: bool,
+    /// Don't open the report
+    #[arg(long, help_heading = "Output")]
+    pub no_open: bool,
+    /// Allow the address you typed to be inside a private network, for testing a local site
+    #[arg(long)]
+    pub allow_private: bool,
+}
+
+/// Reads the typed addresses. Later ones may be just a path.
+pub fn addresses(typed: &[String]) -> Result<Vec<(Url, bool)>, Stop> {
+    let bad = |m: String| Stop::new(Exit::Usage, m, "");
+    let mut out: Vec<(Url, bool)> = vec![];
+    for t in typed {
+        let next = match out.first() {
+            Some((first, added)) if t.starts_with('/') && !t.starts_with("//") => {
+                let mut u =
+                    first.join(t).map_err(|_| bad(format!("“{}” isn't a page address.", crate::text::clean(t, 80))))?;
+                u.set_fragment(None);
+                (u, *added)
+            }
+            _ => guard::parse_typed(t).map_err(bad)?,
+        };
+        if let Some((first, _)) = out.first() {
+            if first.host_str() != next.0.host_str() || first.port() != next.0.port() {
+                return Err(bad("One audit covers one website. Run a separate audit for each site.".into()));
+            }
+        }
+        if !out.iter().any(|(u, _)| *u == next.0) {
+            out.push(next);
+        }
+    }
+    Ok(out)
+}
+
+pub fn site_name(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    match url.port() {
+        Some(p) => format!("{host}:{p}"),
+        None => host.into(),
+    }
+}
+
+pub fn read_file(path: &Path) -> Result<Vec<u8>, Stop> {
+    let shown = path.display();
+    let size =
+        std::fs::metadata(path).map_err(|_| Stop::new(Exit::Usage, format!("There's no file at {shown}."), ""))?.len();
+    if size > 50 << 20 {
+        return Err(Stop::new(Exit::Usage, format!("{shown} is too large to be a Site Health file."), ""));
+    }
+    std::fs::read(path).map_err(|e| Stop::new(Exit::Error, format!("Couldn't read {shown}: {e}"), ""))
+}
+
+fn same_host(a: &str, b: &str) -> bool {
+    a.trim_start_matches("www.").eq_ignore_ascii_case(b.trim_start_matches("www."))
+}
+
+/// Reads the Site Health files and makes sure they belong to the site being audited.
+fn dashboard(args: &Args, site: &Url, asking: bool) -> Result<(FactSet, Vec<String>), Stop> {
+    let mut facts = FactSet::default();
+    let mut warnings = vec![];
+    if args.info.is_none() && args.status.is_none() {
+        return Ok((facts, warnings));
+    }
+    let host = site.host_str().unwrap_or_default();
+    let info = args.info.as_deref().map(read_file).transpose()?;
+    let status = args.status.as_deref().map(read_file).transpose()?;
+    let bad_file = |p: &Option<PathBuf>, m: String| {
+        let name = p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        Stop::new(Exit::Needs, format!("{name}: {m}"), "For the steps, run: everythingwp explain site-health")
+    };
+    let read_info = info.as_deref().map(site_health::read_info).transpose().map_err(|m| bad_file(&args.info, m))?;
+    let read_status =
+        status.as_deref().map(site_health::read_status).transpose().map_err(|m| bad_file(&args.status, m))?;
+
+    // Every address the files name must be this site.
+    let named = [read_info.as_ref(), read_status.as_ref()].into_iter().flatten().filter_map(|r| r.host.as_deref());
+    if let Some(found) = named.into_iter().find(|h| !same_host(h, host)).filter(|_| !args.same_site) {
+        let found = crate::text::clean(found, 80);
+        let q = format!("The Site Health files came from {found}, not {host}. Do both belong to the same website?");
+        if !(asking && yes(&q)) {
+            return Err(Stop::new(
+                Exit::Needs,
+                format!("The Site Health files came from {found}, not {host}."),
+                "Save the pages from the right site. If it's the same website under another address, add --same-site.",
+            ));
+        }
+    }
+    let proven = match (&read_info, &read_status) {
+        (Some(i), Some(s)) => s.host.is_some() && site_health::belong_together(i, s),
+        (Some(one), None) | (None, Some(one)) => one.host.is_some(),
+        _ => true,
+    };
+    if !proven && !args.same_site {
+        let q = format!("WordPress leaves the address out of these files. Did they come from {host}?");
+        if !(asking && yes(&q)) {
+            return Err(Stop::new(
+                Exit::Needs,
+                format!(
+                    "These Site Health files don't show which website they came from, so please confirm they belong to {host}."
+                ),
+                "If they do, add --same-site.",
+            ));
+        }
+    }
+    for read in [read_info, read_status].into_iter().flatten() {
+        facts.merge(read.facts);
+        warnings.extend(read.warnings);
+    }
+    Ok((facts, warnings))
+}
+
+pub fn run(args: Args) -> Outcome {
+    let asking = can_ask(args.no_questions || args.json);
+    let list = addresses(&args.addresses)?;
+    let (first, _) =
+        list.first().cloned().ok_or_else(|| Stop::new(Exit::Usage, "No website address was given.", ""))?;
+    let (site_facts, warnings) = dashboard(&args, &first, asking)?;
+
+    let mut named = guard::Named::default();
+    if args.allow_private {
+        for (url, added) in &list {
+            named.add(url);
+            if *added {
+                // The plain http address is tried when https doesn't answer.
+                let mut plain = url.clone();
+                let _ = plain.set_scheme("http");
+                named.add(&plain);
+            }
+        }
+    }
+    let client = Client::new(named)?;
+    let mut facts = Facts { site: site_facts, pages: vec![] };
+    let say = |s: &str| eprintln!("  {s}…");
+    runtime()?.block_on(async {
+        for (url, added) in list {
+            eprintln!("Looking at {}", crate::text::clean(url.as_str(), 100));
+            facts.pages.push(address::collect(&client, url, added, &say).await);
+        }
+    });
+
+    let used_files = args.info.is_some() || args.status.is_some();
+    let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, vec![], warnings);
+    audit.proxied = client.proxied();
+    finish(&audit, &args, asking)?;
+    if used_files && !args.json {
+        eprintln!(
+            "\nDelete the saved Site Health files when you no longer need them. The Status page holds temporary security codes."
+        );
+    }
+    Ok(if audit.blocked() {
+        Exit::Blocked
+    } else if audit.failed() {
+        Exit::PageFailed
+    } else {
+        Exit::Worked
+    })
+}
+
+fn finish(audit: &Audit, args: &Args, asking: bool) -> Result<(), Stop> {
+    let brand = config::load()?.brand;
+    let dir = match &args.out {
+        Some(d) => {
+            std::fs::create_dir_all(d).map_err(|e| format!("Couldn't create {}: {e}", d.display()))?;
+            if d.join("audit.json").exists() {
+                return Err(Stop::new(
+                    Exit::Usage,
+                    format!("{} already holds an audit.", d.display()),
+                    "Choose another folder so nothing is overwritten.",
+                ));
+            }
+            d.clone()
+        }
+        None => new_folder(&config::audits_dir()?, audit)?,
+    };
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    let (report, technical) = (dir.join("report.html"), dir.join("report-technical.html"));
+    let (details, summary) = (dir.join("audit.json"), dir.join("summary.md"));
+    let client = args.client.as_deref();
+    write(&details, &serde_json::to_string_pretty(audit).map_err(|e| e.to_string())?)?;
+    write(&report, &html::render(audit, &brand, html::Version::Client, client))?;
+    write(&technical, &html::render(audit, &brand, html::Version::Technical, client))?;
+    write(&summary, &text::summary(audit))?;
+    if args.json {
+        let files = json::Files { report: &report, technical: &technical, details: &details, summary: &summary };
+        print_json(&json::result(audit, Some(&files)));
+    } else {
+        super::print_out(&text::terminal(audit));
+        super::print_out(&format!(
+            "Report:    {}\nTechnical: {}\nFor AI:    {}",
+            report.display(),
+            technical.display(),
+            summary.display()
+        ));
+        super::print_out(&format!("\nNext: {}", text::next_step(audit)));
+    }
+    if args.open || (asking && !args.no_open) {
+        if opener::open(&report).is_err() {
+            eprintln!("The report couldn't be opened by itself. Open the file above in your browser.");
+        }
+    }
+    Ok(())
+}

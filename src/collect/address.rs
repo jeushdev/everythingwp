@@ -1,0 +1,339 @@
+//! Looks at a site from the outside, using only its address.
+
+use super::{cache, html};
+use crate::facts::*;
+use crate::net::{Client, Followed, Limits, NetError, Response};
+use crate::text;
+use futures_util::StreamExt;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use url::Url;
+
+const PAGE_LIMIT: Limits = Limits { time: Duration::from_secs(30), body: 6 << 20 };
+const FILE_LIMIT: Limits = Limits { time: Duration::from_secs(20), body: 25 << 20 };
+/// Stop starting new downloads after this long, or once this much has arrived.
+const FILES_TIME: Duration = Duration::from_secs(25);
+const FILES_BYTES: u64 = 80 << 20;
+/// More rounds of visits only when they fit in this time.
+const TIMING_TIME: Duration = Duration::from_secs(20);
+const PAUSE: Duration = Duration::from_millis(300);
+
+pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dyn Fn(&str)) -> PageFacts {
+    let mut page = PageFacts { url: url.to_string(), visit: Visit::Loaded, facts: FactSet::default() };
+    let first = match client.follow(url.clone(), &[], PAGE_LIMIT).await {
+        Err(NetError::Failed(_)) if scheme_was_added => {
+            let mut plain = url.clone();
+            let _ = plain.set_scheme("http");
+            page.url = plain.to_string();
+            client.follow(plain, &[], PAGE_LIMIT).await
+        }
+        r => r,
+    };
+    let first = match first {
+        Ok(f) => f,
+        Err(e) => {
+            page.visit = Visit::Failed(e.to_string());
+            return page;
+        }
+    };
+    let Ok(start) = Url::parse(&page.url) else {
+        page.visit = Visit::Failed("The address isn't valid.".into());
+        return page;
+    };
+    let parts = html::read(&first.response.text(), &first.response.url);
+    if let Some(bad) = problem_with(&first.response, &parts.title) {
+        page.visit = bad;
+        return page;
+    }
+
+    let f = &mut page.facts;
+    let address = Source::Address;
+    f.put(&REQUESTED, text::clean(start.as_str(), 300), address);
+    f.put(&FINAL_URL, text::clean(first.response.url.as_str(), 300), address);
+    f.put(&REDIRECTS, first.redirects as u64, address);
+    let private_path =
+        first.response.url.path().split('/').any(|p| matches!(p, "cart" | "checkout" | "my-account" | "basket"));
+    f.put(&PRIVATE_PAGE, parts.private_page || private_path, address);
+    if let Some(label) = first.response.header("server-timing") {
+        f.put(&SERVER_TIMING, text::clean(&label, 120), address);
+    }
+
+    say("Timing the page");
+    match time_page(client, &start, &first.response.url).await {
+        Ok(t) => put_timing(f, t, &first.response),
+        Err(bad) => {
+            page.visit = bad;
+            page.facts = FactSet::default();
+            return page;
+        }
+    }
+
+    say("Measuring the files named in the page");
+    measure_files(client, f, &first, &parts).await;
+    page
+}
+
+fn problem_with(r: &Response, title: &str) -> Option<Visit> {
+    if let Some(why) = cache::blocked(r, title) {
+        return Some(Visit::Blocked(why));
+    }
+    if r.status != 200 {
+        return Some(Visit::Failed(format!("The page answered with error code {}.", r.status)));
+    }
+    let kind = r.header("content-type").unwrap_or_default().to_ascii_lowercase();
+    if !kind.is_empty() && !kind.contains("html") {
+        return Some(Visit::Failed("The address leads to a file, not a web page.".into()));
+    }
+    if r.body.iter().all(u8::is_ascii_whitespace) {
+        return Some(Visit::Failed("The page is empty.".into()));
+    }
+    None
+}
+
+struct Visits {
+    normal: Timing,
+    uncached: Timing,
+    normal_labels: Vec<Vec<CacheLabel>>,
+    uncached_labels: Vec<Vec<CacheLabel>>,
+}
+
+/// At least three normal visits and three that skip the cache, taken in turns so that a
+/// busy moment affects both.
+async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, Visit> {
+    let mut v = Visits {
+        normal: Timing::default(),
+        uncached: Timing::default(),
+        normal_labels: vec![],
+        uncached_labels: vec![],
+    };
+    let began = Instant::now();
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis());
+    let mut last_bad = None;
+    for round in 0..5u128 {
+        if round >= 3 && began.elapsed() > TIMING_TIME || began.elapsed() > TIMING_TIME * 4 {
+            break;
+        }
+        let mut skip = page.clone();
+        skip.query_pairs_mut().append_pair("ewp-check", &format!("{seed}{round}"));
+        for (url, normal) in [(start.clone(), true), (skip, false)] {
+            tokio::time::sleep(PAUSE).await;
+            let done = match client.follow(url, &[], PAGE_LIMIT).await {
+                Ok(d) => d,
+                Err(e) => {
+                    last_bad = Some(Visit::Failed(e.to_string()));
+                    continue;
+                }
+            };
+            if done.response.status != 200 {
+                last_bad = problem_with(&done.response, "");
+                continue;
+            }
+            let labels = cache::labels(&done.response);
+            let (timing, all) =
+                if normal { (&mut v.normal, &mut v.normal_labels) } else { (&mut v.uncached, &mut v.uncached_labels) };
+            timing.samples.push(sample(&done));
+            all.push(labels);
+        }
+        if matches!(last_bad, Some(Visit::Blocked(_))) {
+            break;
+        }
+    }
+    if v.normal.samples.len() < 3 {
+        return Err(last_bad.unwrap_or(Visit::Failed("The page didn't answer often enough to time it.".into())));
+    }
+    Ok(v)
+}
+
+fn sample(f: &Followed) -> Sample {
+    let r = &f.response;
+    Sample { redirect_ms: f.redirect_ms, connect_ms: r.connect_ms, trip_ms: r.trip_ms, server_ms: r.server_ms }
+}
+
+fn put_timing(f: &mut FactSet, v: Visits, first: &Response) {
+    let source = Source::Address;
+    let labels = usual(&v.normal_labels);
+    let mut seen = CacheSeen { labels, cdn: cache::cdn(first), ..Default::default() };
+    if v.uncached.samples.len() >= 3 {
+        let (normal, skip) = (v.normal.middle(Sample::page_ms), v.uncached.middle(Sample::page_ms));
+        seen.skip_failed = usual(&v.uncached_labels).iter().any(|l| l.answer == Answer::Hit);
+        // Every normal visit has to beat every other one, so chance alone can't look like a cache.
+        let (_, slowest_normal) = v.normal.range(Sample::page_ms);
+        let (fastest_skip, _) = v.uncached.range(Sample::page_ms);
+        seen.faster = skip > normal * 2.0 && skip - normal > 150.0 && slowest_normal < fastest_skip;
+        f.put(&TIMING_UNCACHED, v.uncached, source);
+    } else {
+        f.miss(&TIMING_UNCACHED, "The site didn't answer visits that skip its cache.");
+    }
+    f.put(&WAIT_MS, v.normal.middle(Sample::whole_ms).round(), source);
+    f.put(&SERVER_MS, v.normal.middle(|s| s.server_ms).round(), source);
+    f.put(&CACHE, seen, source);
+    f.put(&TIMING, v.normal, source);
+}
+
+/// Labels that appear on more than half of the visits.
+fn usual(visits: &[Vec<CacheLabel>]) -> Vec<CacheLabel> {
+    let mut counts: Vec<(CacheLabel, usize)> = vec![];
+    for label in visits.iter().flatten() {
+        match counts.iter_mut().find(|(l, _)| l == label) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((label.clone(), 1)),
+        }
+    }
+    counts.into_iter().filter(|(_, n)| n * 2 > visits.len()).map(|(l, _)| l).collect()
+}
+
+/// The part of a name that one owner controls: example.co.uk for shop.example.co.uk.
+fn owner(url: &Url) -> String {
+    match url.host() {
+        Some(url::Host::Domain(d)) => psl::domain_str(d).unwrap_or(d).to_string(),
+        _ => url.host_str().unwrap_or_default().to_string(),
+    }
+}
+
+async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts: &html::PageParts) {
+    let source = Source::Address;
+    let page_url = &first.response.url;
+    let page_owner = owner(page_url);
+    let began = Instant::now();
+    let total = std::sync::atomic::AtomicU64::new(0);
+    let total = &total;
+
+    let results: Vec<(usize, Option<Response>)> = futures_util::stream::iter(parts.files.iter().enumerate())
+        .map(|(i, file)| async move {
+            if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
+                return (i, None);
+            }
+            let referer = [("accept", "*/*".to_string())];
+            let got = client.follow(file.url.clone(), &referer, FILE_LIMIT).await.ok();
+            let got = got.map(|g| g.response).filter(|r| r.status == 200);
+            if let Some(r) = &got {
+                total.fetch_add(r.sent_bytes, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Text is needed below to work out compression. Drop image data right away.
+            (
+                i,
+                got.map(|mut r| {
+                    if !is_text(&r) {
+                        r.body = vec![];
+                    }
+                    r
+                }),
+            )
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+
+    let mut files = vec![describe(&first.response, FileKind::Page, true, text::file_name(page_url.path()))];
+    files[0].name = "The page itself".into();
+    let mut skipped = parts.too_many as u64;
+    let mut sizes: HashMap<&Url, u64> = HashMap::new();
+    let mut small: Option<(&Url, u64)> = None;
+    for (i, response) in &results {
+        let named = &parts.files[*i];
+        let Some(r) = response else {
+            skipped += 1;
+            continue;
+        };
+        let own = owner(&named.url) == page_owner;
+        let file = describe(r, named.kind, own, text::file_name(named.url.path()));
+        sizes.insert(&named.url, file.bytes);
+        let plain_file = matches!(named.kind, FileKind::Style | FileKind::Script);
+        if plain_file && own && file.bytes < 60_000 && cache::cdn(r).is_none() && small.is_none_or(|s| file.bytes < s.1)
+        {
+            small = Some((&named.url, file.bytes));
+        }
+        files.push(file);
+    }
+    f.put(&PLAIN_TEXT_FILES, files.iter().filter(|x| x.own && x.could_save.is_some()).count() as u64, source);
+    f.put(&PAGE_BYTES, files.iter().map(|x| x.bytes).sum::<u64>(), source);
+    f.put(&FILES_SKIPPED, skipped, source);
+    f.put(&FILES, files, source);
+    f.put(&BLOCKING_SCRIPTS, parts.blocking_scripts.len() as u64, source);
+    f.put(&BLOCKING_STYLES, parts.blocking_styles.len() as u64, source);
+
+    // The first image that is big enough to be the main one. Logos and icons are passed over.
+    let main = parts.images.iter().take(8).find(|i| {
+        i.width.is_none_or(|w| w >= 300) && sizes.get(&i.url).is_some_and(|b| *b >= 20_000 || i.width.is_some())
+    });
+    f.put(&MAIN_IMAGE_LATE, main.is_some_and(|i| i.late), source);
+
+    if let Some((url, _)) = small {
+        let mut times = vec![];
+        for _ in 0..3 {
+            if let Ok(done) = client.follow(url.clone(), &[], FILE_LIMIT).await {
+                if done.response.status == 200 {
+                    times.push(done.response.server_ms);
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        if times.len() == 3 {
+            f.put(&SMALL_FILE_MS, times[1].round(), source);
+        }
+    }
+}
+
+fn is_text(r: &Response) -> bool {
+    let kind = r.header("content-type").unwrap_or_default().to_ascii_lowercase();
+    ["text/", "javascript", "json", "xml", "svg"].iter().any(|t| kind.contains(t))
+}
+
+fn describe(r: &Response, kind: FileKind, own: bool, name: String) -> PageFile {
+    let packed = r.header("content-encoding").is_some_and(|v| !v.trim().is_empty() && !v.contains("identity"));
+    let mut could_save = None;
+    // Google's rule: text of 1.4 KiB or more that would shrink by at least a tenth.
+    if !packed && !r.cut && is_text(r) && r.body.len() >= 1434 {
+        let saved = (r.body.len() as u64).saturating_sub(gzip_size(&r.body));
+        if saved * 10 >= r.body.len() as u64 {
+            could_save = Some(saved);
+        }
+    }
+    PageFile { name, kind, bytes: r.sent_bytes, own, keep_seconds: keep_seconds(r), could_save }
+}
+
+fn gzip_size(data: &[u8]) -> u64 {
+    use std::io::Write;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    let _ = gz.write_all(data);
+    gz.finish().map_or(data.len() as u64, |v| v.len() as u64)
+}
+
+/// How long browsers may keep a file without asking again.
+fn keep_seconds(r: &Response) -> Option<u64> {
+    let control = r.header("cache-control").unwrap_or_default().to_ascii_lowercase();
+    let parts: Vec<&str> = control.split(',').map(str::trim).collect();
+    if parts.iter().any(|p| matches!(*p, "no-store" | "no-cache")) {
+        return Some(0);
+    }
+    if let Some(age) = parts.iter().find_map(|p| p.strip_prefix("max-age=")) {
+        return age.trim_matches('"').parse().ok();
+    }
+    let date = |h: &str| {
+        let v = r.header(h)?;
+        jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(v.trim()).ok()
+    };
+    let expires = date("expires")?;
+    let now = date("date").unwrap_or_else(jiff::Timestamp::now);
+    Some((expires.as_second() - now.as_second()).max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owners() {
+        let o = |s: &str| owner(&Url::parse(s).unwrap());
+        assert_eq!(o("https://cdn.shop.co.uk/a"), "shop.co.uk");
+        assert_eq!(o("https://shop.co.uk/a"), "shop.co.uk");
+        assert_ne!(o("https://fonts.googleapis.com/"), o("https://shop.co.uk/"));
+    }
+
+    #[test]
+    fn only_labels_on_most_visits_count() {
+        let hit = CacheLabel { layer: Layer::Hosting, name: "x".into(), answer: Answer::Hit };
+        let miss = CacheLabel { answer: Answer::Miss, ..hit.clone() };
+        assert_eq!(usual(&[vec![miss.clone()], vec![hit.clone()], vec![hit.clone()]]), [hit]);
+    }
+}

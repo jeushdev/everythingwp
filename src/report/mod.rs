@@ -1,0 +1,74 @@
+//! Reports read results. They don't work anything out themselves.
+
+pub mod html;
+pub mod json;
+pub mod text;
+
+use crate::audit::Audit;
+use crate::checks::{Access, CheckResult, Status};
+use std::collections::BTreeMap;
+
+/// Checks that didn't run, grouped by what would unlock them. Checks that couldn't run for
+/// another reason, such as a blocked visit, are grouped under that reason.
+pub struct NotChecked<'a> {
+    pub why: String,
+    pub unlock: Vec<Access>,
+    pub checks: Vec<&'a CheckResult>,
+}
+
+pub fn not_checked(a: &Audit) -> Vec<NotChecked<'_>> {
+    let mut groups: BTreeMap<(Vec<Access>, String), Vec<&CheckResult>> = BTreeMap::new();
+    for r in a.results.iter().filter(|r| r.status == Status::NotChecked) {
+        // A check that ran on one page and not another still belongs here.
+        let group = groups.entry((r.unlock.clone(), r.value.clone())).or_default();
+        if !group.iter().any(|x| x.id == r.id && x.page == r.page) {
+            group.push(r);
+        }
+    }
+    groups.into_iter().map(|((unlock, why), checks)| NotChecked { why, unlock, checks }).collect()
+}
+
+/// The next useful kind of access, and how many more checks it would answer.
+pub fn unlocks(a: &Audit) -> Vec<(Access, usize)> {
+    let mut out: Vec<(Access, usize)> = [Access::Dashboard, Access::Login, Access::GoogleKey, Access::Server]
+        .into_iter()
+        .map(|access| {
+            let mut ids: Vec<&str> =
+                a.results.iter().filter(|r| r.unlock.contains(&access)).map(|r| r.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            (access, ids.len())
+        })
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    out.sort_by_key(|(access, n)| (std::cmp::Reverse(*n), *access));
+    // The login gives a part of what the dashboard gives, so don't offer both.
+    if out.iter().any(|(a, _)| *a == Access::Dashboard) {
+        out.retain(|(a, _)| *a != Access::Login);
+    }
+    // The dashboard needs no hosting access, so offer it before the server.
+    out.sort_by_key(|(access, _)| *access);
+    out
+}
+
+pub fn status_word(s: Status) -> &'static str {
+    match s {
+        Status::Problem => "Needs attention",
+        Status::Info => "Information",
+        Status::Good => "Fine",
+        Status::NotChecked => "Not checked",
+    }
+}
+
+pub fn tally_sentence(a: &Audit) -> String {
+    let t = a.tally;
+    let is = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!(
+        "{} of {} checks ran. {}, {} and {}.",
+        t.ran,
+        t.total,
+        is(t.problems, "needs attention", "need attention"),
+        is(t.good, "is fine", "are fine"),
+        is(t.info, "is for information", "are for information")
+    )
+}

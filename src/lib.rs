@@ -1,0 +1,14 @@
+//! everythingwp finds out why a WordPress site is slow.
+//!
+//! Information moves one way: collectors write facts, checks read facts, reports read results.
+
+pub mod app;
+pub mod audit;
+pub mod cause;
+pub mod checks;
+pub mod collect;
+pub mod config;
+pub mod facts;
+pub mod net;
+pub mod report;
+pub mod text;
