@@ -1,0 +1,53 @@
+# Checks of your own. Use them with:
+#
+#   everythingwp audit example.com --checks custom-checks.toml
+#
+# To see every fact you can use, run: everythingwp explain custom-checks
+# {value} in your wording is replaced with what the audit found.
+
+[[check]]
+id = "plugin-count"
+name = "Number of plugins"
+fact = "wordpress.plugins_active"
+problem_when = "over"
+limit = 30
+limit_from = "our agency's rule"
+unit = "plugins"
+group = "upkeep"
+title = "Review the plugin list"
+why = "The site runs {value}. Each one needs updates and can break something."
+how = "Go through the list with the client and remove what nobody uses."
+effort = "One to two hours"
+
+[[check]]
+id = "php-version"
+name = "PHP version we support"
+fact = "hosting.php_version"
+problem_when = "older_than"
+limit = "8.3"
+limit_from = "our agency's rule"
+group = "upkeep"
+title = "Move to a PHP version we support"
+why = "The site runs PHP {value}. Our care plan covers 8.3 and newer."
+how = "Test the site on a staging copy with PHP 8.4, then switch in the hosting panel."
+
+[[check]]
+id = "page-size"
+name = "Page size goal"
+fact = "page.bytes"
+problem_when = "over"
+limit = "2 MB"
+title = "Bring the page under our size goal"
+why = "The page and its files add up to {value}, and our goal is 2 MB."
+how = "Start with the largest images."
+
+[[check]]
+id = "debug-off"
+name = "Debug mode on a live site"
+fact = "wordpress.debug"
+problem_when = "is"
+limit = true
+group = "security"
+title = "Turn off debug mode"
+why = "Debug mode belongs on a test copy, not on a live site."
+how = "Set WP_DEBUG to false in wp-config.php."

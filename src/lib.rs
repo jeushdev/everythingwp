@@ -9,6 +9,7 @@ pub mod checks;
 pub mod collect;
 pub mod compare;
 pub mod config;
+pub mod custom;
 pub mod facts;
 pub mod net;
 pub mod report;

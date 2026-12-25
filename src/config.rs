@@ -114,10 +114,8 @@ pub fn color_warning(c: [u8; 3]) -> Option<String> {
 
 /// Reads a logo and turns it into text that can sit inside the report.
 pub fn logo(path: &Path) -> Result<String, String> {
-    let raw = std::fs::read(path).map_err(|_| format!("There's no file at {}.", path.display()))?;
-    if raw.len() > 500 * 1024 {
-        return Err("The logo is over 500 KB. Save a smaller copy, because it goes inside every report.".into());
-    }
+    let raw = crate::text::read_file(path, 500 * 1024)
+        .map_err(|m| format!("{m} The logo goes inside every report, so keep it under 500 KB."))?;
     let kind = match raw.as_slice() {
         [0x89, b'P', b'N', b'G', ..] => "image/png",
         [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",

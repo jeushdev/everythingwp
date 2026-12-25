@@ -3,6 +3,7 @@
 pub mod audit;
 pub mod brand;
 pub mod explain;
+pub mod guided;
 pub mod login;
 pub mod saved;
 pub mod skill;
@@ -87,7 +88,7 @@ pub fn ask(question: &str) -> Option<String> {
     let mut line = String::new();
     match std::io::stdin().read_line(&mut line) {
         Ok(0) | Err(_) => None,
-        Ok(_) => Some(line.trim().trim_matches('"').trim().to_string()),
+        Ok(_) => Some(line.trim().to_string()),
     }
 }
 

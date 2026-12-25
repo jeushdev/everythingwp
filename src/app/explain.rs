@@ -10,25 +10,40 @@ pub enum Topic {
     Login,
     /// Getting a free Google key for the speed test
     GoogleKey,
+    /// Writing checks of your own in a text file
+    CustomChecks,
     /// What each exit code means
     ExitCodes,
 }
 
-pub const SITE_HEALTH: &str = "\
-Site Health is a page in every WordPress dashboard. everythingwp reads two things from it.
-
+macro_rules! site_health_steps {
+    () => {
+        "\
 1. Sign in to WordPress and open Tools, then Site Health.
 2. Wait until the tests finish and the results stop changing. Then save the page
    (Ctrl+S, or Cmd+S on a Mac) and choose “Webpage, Complete”.
 3. Open the Info tab. Wait until the folder and database sizes stop saying “Loading…”.
 4. Press “Copy site info to clipboard”. Paste it into a plain text file, for example
-   with Notepad, and save it.
+   with Notepad, and save it."
+    };
+}
+
+pub const SITE_HEALTH_STEPS: &str = site_health_steps!();
+
+pub const SITE_HEALTH: &str = concat!(
+    "\
+Site Health is a page in every WordPress dashboard. everythingwp reads two things from it.
+
+",
+    site_health_steps!(),
+    "
 5. Run the audit with both files:
 
    everythingwp audit example.com --status \"Site Health.html\" --info info.txt
 
 Delete both files afterwards. The saved page holds temporary security codes, and the
-Info text describes the site in detail. everythingwp reads only the results it needs.";
+Info text describes the site in detail. everythingwp reads only the results it needs."
+);
 
 pub const LOGIN: &str = "\
 An application password is a separate password that WordPress makes for one program. It
@@ -65,11 +80,46 @@ pub const EXIT_CODES: &str = "\
 4  The website or its firewall turned the test away.
 5  The page didn't load.";
 
+pub const CUSTOM_CHECKS: &str = "\
+You can add checks of your own in a text file. A check names one fact, a limit, and the
+words for your report. It can't run code, open files or change the site.
+
+[[check]]
+id = \"plugin-count\"                 # small letters, numbers and hyphens
+name = \"Number of plugins\"          # shown in the report
+fact = \"wordpress.plugins_active\"   # one name from the list below
+problem_when = \"over\"               # over, under, is, is_not or older_than
+limit = 30
+title = \"Review the plugin list\"    # the advice when it's a problem
+why = \"The site runs {value}.\"      # {value} becomes what was found
+how = \"Remove what nobody uses.\"
+
+You can also add: unit = \"plugins\", effort = \"One hour\", limit_from = \"our agency's rule\",
+and group = \"worth_fixing\", \"security\" or \"upkeep\".
+
+Use the file with: everythingwp audit example.com --checks my-checks.toml
+
+Facts you can use:";
+
+fn custom_checks() -> String {
+    let mut out = CUSTOM_CHECKS.to_string();
+    for (id, kind, about) in crate::custom::usable_facts() {
+        out.push_str(&format!("\n  {id:<32} {about} ({kind})"));
+    }
+    out
+}
+
 pub fn run(topic: Topic) -> Outcome {
     print_out(match topic {
         Topic::SiteHealth => SITE_HEALTH,
         Topic::Login => LOGIN,
         Topic::GoogleKey => GOOGLE_KEY,
+        Topic::CustomChecks => {
+            return Ok({
+                print_out(&custom_checks());
+                Exit::Worked
+            });
+        }
         Topic::ExitCodes => EXIT_CODES,
     });
     Ok(Exit::Worked)

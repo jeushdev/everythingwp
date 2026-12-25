@@ -1,10 +1,11 @@
 use clap::{Parser, Subcommand};
-use everythingwp::app::{self, Exit, Stop};
+use everythingwp::app;
 use std::process::ExitCode;
 
 /// Finds out why a WordPress site is slow and writes a report you can hand to a client.
 ///
-/// Nothing on the site is changed. everythingwp isn't affiliated with WordPress.
+/// Run it with nothing after it to be asked a few questions. Nothing on the site is changed.
+/// everythingwp isn't affiliated with WordPress.
 #[derive(Parser)]
 #[command(version, max_term_width = 100)]
 struct Cli {
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
         Some(Command::Brand(a)) => app::brand::run(a),
         Some(Command::Skill(a)) => app::skill::run(a),
         Some(Command::Explain { topic }) => app::explain::run(topic),
-        None => Err(Stop::new(Exit::Usage, "Tell everythingwp what to do.", "Try: everythingwp audit example.com")),
+        None => app::guided::run(),
     };
     let exit = outcome.unwrap_or_else(|stop| {
         stop.show(json);

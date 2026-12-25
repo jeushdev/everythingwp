@@ -268,8 +268,9 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
                 group,
                 "Send visitors straight to the page",
                 format!(
-                    "{} before the page takes {}. The page itself takes {}.",
-                    checks::capital(&named).replace("A redirect", "The redirect"),
+                    "{} before the page {} {}. The page itself takes {}.",
+                    capital(&named),
+                    if n == 1 { "adds" } else { "add" },
                     seconds_long(redirect),
                     seconds_long(own)
                 ),
@@ -563,7 +564,7 @@ fn find_out_why(f: &FactSet, facts: &Facts, today: Date, takes: f64, cached: boo
     }
     let measured = !reasons.is_empty();
     let looked_inside = s.source(&PHP_VERSION).is_some_and(|x| x >= Source::Dashboard);
-    let mut why = format!("Without the cache, the page takes {}.", seconds_long(takes));
+    let mut why = format!("When no cache helps, the page takes {}.", seconds_long(takes));
     why.push_str(if cached {
         " Most visitors don't notice, but carts and logged-in pages do."
     } else {

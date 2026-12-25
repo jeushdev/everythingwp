@@ -8,7 +8,7 @@ use crate::config;
 use crate::facts::{FINAL_URL, FactSet, Facts, GOOGLE, PAGE_CUT, PHP_VERSION, Source, Visit, WORDPRESS_SEEN};
 use crate::net::{Client, guard};
 use crate::report::{html, json, text};
-use crate::secrets;
+use crate::{custom, secrets};
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -37,6 +37,9 @@ pub struct Args {
     /// Ask Google to test as a desktop computer instead of a phone
     #[arg(long, help_heading = "Other access")]
     pub desktop: bool,
+    /// Add checks of your own from a text file. See `everythingwp explain custom-checks`
+    #[arg(long, value_name = "FILE", help_heading = "Other access")]
+    pub checks: Vec<PathBuf>,
     /// Print a short result as JSON, for agents and scripts
     #[arg(long, help_heading = "Output")]
     pub json: bool,
@@ -97,14 +100,8 @@ pub fn site_name(url: &Url) -> String {
     }
 }
 
-pub fn read_file(path: &Path) -> Result<Vec<u8>, Stop> {
-    let shown = path.display();
-    let size =
-        std::fs::metadata(path).map_err(|_| Stop::new(Exit::Usage, format!("There's no file at {shown}."), ""))?.len();
-    if size > 50 << 20 {
-        return Err(Stop::new(Exit::Usage, format!("{shown} is too large to be a Site Health file."), ""));
-    }
-    std::fs::read(path).map_err(|e| Stop::new(Exit::Error, format!("Couldn't read {shown}: {e}"), ""))
+fn read(path: &Path) -> Result<Vec<u8>, Stop> {
+    crate::text::read_file(path, 50 << 20).map_err(|m| Stop::new(Exit::Usage, m, ""))
 }
 
 fn same_host(a: &str, b: &str) -> bool {
@@ -119,8 +116,8 @@ fn dashboard(args: &Args, site: &Url, asking: bool) -> Result<(FactSet, Vec<Stri
         return Ok((facts, warnings));
     }
     let host = site.host_str().unwrap_or_default();
-    let info = args.info.as_deref().map(read_file).transpose()?;
-    let status = args.status.as_deref().map(read_file).transpose()?;
+    let info = args.info.as_deref().map(read).transpose()?;
+    let status = args.status.as_deref().map(read).transpose()?;
     let bad_file = |p: &Option<PathBuf>, m: String| {
         let name = p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         Stop::new(Exit::Needs, format!("{name}: {m}"), "For the steps, run: everythingwp explain site-health")
@@ -214,6 +211,19 @@ pub fn run(args: Args) -> Outcome {
     let list = addresses(&args.addresses)?;
     let (first, _) =
         list.first().cloned().ok_or_else(|| Stop::new(Exit::Usage, "No website address was given.", ""))?;
+    // A mistake in a check file should stop the audit before it spends time on the site.
+    let mut own_checks = vec![];
+    for path in &args.checks {
+        own_checks
+            .extend(custom::load(path).map_err(|m| Stop::new(Exit::Usage, m, "Fix the file, then run it again."))?);
+    }
+    if let Some(id) = custom::repeated(&own_checks) {
+        return Err(Stop::new(
+            Exit::Usage,
+            format!("Two of your check files use the id “{id}”."),
+            "Give each check its own id.",
+        ));
+    }
     let (mut site_facts, mut warnings) = dashboard(&args, &first, asking)?;
     if let Some(path) = &args.facts {
         collected(path, &first, &mut site_facts, &mut warnings)?;
@@ -263,8 +273,9 @@ pub fn run(args: Args) -> Outcome {
         );
     }
 
+    let own_results = custom::run(&own_checks, &facts);
     let used_files = args.info.is_some() || args.status.is_some();
-    let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, vec![], warnings);
+    let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, own_results, warnings);
     audit.proxied = client.proxied();
     finish(&audit, &args, asking)?;
     if used_files && !args.json {
@@ -311,7 +322,7 @@ fn finish(audit: &Audit, args: &Args, asking: bool) -> Result<(), Stop> {
     } else {
         super::print_out(&text::terminal(audit));
         super::print_out(&format!(
-            "Report:    {}\nTechnical: {}\nFor AI:    {}",
+            "Report:    {}\nTechnical: {}\nFor an AI chat, paste this file: {}",
             report.display(),
             technical.display(),
             summary.display()

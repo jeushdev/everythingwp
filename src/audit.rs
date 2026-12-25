@@ -95,7 +95,11 @@ impl Audit {
     pub fn load(path: &Path) -> Result<Audit, String> {
         let shown = path.display();
         let file = if path.is_dir() { path.join("audit.json") } else { path.to_path_buf() };
-        let raw = std::fs::read(&file).map_err(|_| format!("There's no saved audit at {shown}."))?;
+        let raw = if file.is_file() {
+            crate::text::read_file(&file, 100 << 20)?
+        } else {
+            return Err(format!("There's no saved audit at {shown}."));
+        };
         let value: serde_json::Value =
             serde_json::from_slice(&raw).map_err(|_| format!("{shown} isn't a saved audit."))?;
         match value["format"].as_u64() {

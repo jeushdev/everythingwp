@@ -5,6 +5,7 @@ use crate::audit::folder_name;
 use crate::collect::wp_login::{self, Login};
 use crate::facts::FactSet;
 use crate::net::{Client, guard};
+use crate::text::read_file;
 use crate::{config, secrets};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,13 @@ pub struct Args {
     allow_private: bool,
 }
 
+impl Args {
+    /// For the guided questions: use the password once, then delete it.
+    pub fn once(address: &str, allow_private: bool) -> Args {
+        Args { address: address.into(), save: false, forget: false, out: None, allow_private }
+    }
+}
+
 /// Facts collected earlier, for an audit to use. It never holds a password.
 #[derive(Serialize, Deserialize)]
 pub struct Collected {
@@ -39,7 +47,7 @@ pub struct Collected {
 
 impl Collected {
     pub fn load(path: &Path) -> Result<Collected, String> {
-        let raw = std::fs::read(path).map_err(|_| format!("There's no file at {}.", path.display()))?;
+        let raw = read_file(path, 20 << 20)?;
         serde_json::from_slice::<Collected>(&raw)
             .ok()
             .filter(|c| c.format == 1)
@@ -60,6 +68,20 @@ pub fn run(args: Args) -> Outcome {
         });
         return Ok(Exit::Worked);
     }
+    let shown = collect(&args)?;
+    print_out(&format!(
+        "Saved the facts, without the password, in {}\n\nNow run: everythingwp audit {site} --facts \"{}\"",
+        shown.display(),
+        shown.display()
+    ));
+    Ok(Exit::Worked)
+}
+
+/// Signs in once, saves the facts and says where they are.
+pub fn collect(args: &Args) -> Result<PathBuf, Stop> {
+    let (url, _) = guard::parse_typed(&args.address).map_err(|m| Stop::new(Exit::Usage, m, ""))?;
+    let site = audit::site_name(&url);
+    let slot = format!("site:{site}");
     let saved = secrets::read(&slot).and_then(|s| {
         let (user, password) = s.split_once('\n')?;
         Some(Login { user: user.into(), password: password.into() })
@@ -132,8 +154,8 @@ pub fn run(args: Args) -> Outcome {
         eprintln!("To delete it, open Users, Profile, Application Passwords in WordPress and revoke “everythingwp”.");
     }
 
-    let path = match args.out {
-        Some(p) => p,
+    let path = match &args.out {
+        Some(p) => p.clone(),
         None => {
             let dir = config::audits_dir()?.join(folder_name(&site));
             std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
@@ -142,13 +164,7 @@ pub fn run(args: Args) -> Outcome {
     };
     let collected = Collected { format: 1, site: site.clone(), made: Timestamp::now(), facts };
     write(&path, &serde_json::to_string_pretty(&collected).map_err(|e| e.to_string())?)?;
-    let shown = std::path::absolute(&path).unwrap_or(path);
-    print_out(&format!(
-        "Saved the facts, without the password, in {}\n\nNow run: everythingwp audit {site} --facts \"{}\"",
-        shown.display(),
-        shown.display()
-    ));
-    Ok(Exit::Worked)
+    Ok(std::path::absolute(&path).unwrap_or(path))
 }
 
 #[derive(Debug, clap::Subcommand)]

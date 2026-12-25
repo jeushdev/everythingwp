@@ -77,6 +77,23 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// Reads a file the person named, up to a size. Never waits on a device that has no end.
+pub fn read_file(path: &std::path::Path, most: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let shown = clean(&path.display().to_string(), 200);
+    let about = std::fs::metadata(path).map_err(|_| format!("There's no file at {shown}."))?;
+    if !about.is_file() {
+        return Err(format!("{shown} isn't a normal file."));
+    }
+    let mut raw = vec![];
+    let file = std::fs::File::open(path).map_err(|e| format!("Couldn't read {shown}: {e}"))?;
+    file.take(most + 1).read_to_end(&mut raw).map_err(|e| format!("Couldn't read {shown}: {e}"))?;
+    if raw.len() as u64 > most {
+        return Err(format!("{shown} is over {}, which is too large.", bytes(most)));
+    }
+    Ok(raw)
+}
+
 /// "one, two and three"
 pub fn list(items: &[String]) -> String {
     match items {
