@@ -67,13 +67,10 @@ pub fn read_info(raw: &[u8]) -> Result<Read, String> {
                     press “Copy site info to clipboard”, and save what it copied."
             .into());
     }
-    let mut read = Read::default();
     // The agent skill's browser code adds the site's name, which WordPress leaves out.
-    read.host = text
-        .lines()
-        .next()
-        .and_then(|l| l.trim().strip_prefix("everythingwp-site: "))
-        .map(|h| clean(h, 100).to_ascii_lowercase());
+    let first = text.lines().next().unwrap_or_default().trim();
+    let host = first.strip_prefix("everythingwp-site: ").map(|h| clean(h, 100).to_ascii_lowercase());
+    let mut read = Read { host, ..Default::default() };
     let field = |section: &str, key: &str| {
         sections.get(section)?.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).filter(|v| v != "undefined")
     };
@@ -233,9 +230,13 @@ pub fn read_status(raw: &[u8]) -> Result<Read, String> {
     }
 
     let doc = Html::parse_document(&text);
-    let panels = Selector::parse("[id^='health-check-accordion-block-']").expect("fixed selector");
+    let panels =
+        Selector::parse("[aria-controls^='health-check-accordion-block-'], [id^='health-check-accordion-block-']")
+            .expect("fixed selector");
     for panel in doc.select(&panels) {
-        let Some(name) = panel.value().attr("id").and_then(|i| i.strip_prefix("health-check-accordion-block-")) else {
+        // A single-file save leaves out the closed panels, but keeps the buttons that name them.
+        let id = panel.value().attr("aria-controls").or(panel.value().attr("id"));
+        let Some(name) = id.and_then(|i| i.strip_prefix("health-check-accordion-block-")) else {
             continue;
         };
         let section = panel.ancestors().filter_map(ElementRef::wrap).find_map(|a| match a.value().attr("id")? {
@@ -246,7 +247,7 @@ pub fn read_status(raw: &[u8]) -> Result<Read, String> {
         });
         if let Some(result) = section {
             any = true;
-            if name == "autoloaded_options" && autoload.is_none() {
+            if name == "autoloaded_options" && autoload.is_none() && panel.value().name() != "button" {
                 autoload = rounded_size(&panel.inner_html());
             }
             found.entry(name.into()).or_insert(result);
