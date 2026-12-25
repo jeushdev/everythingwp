@@ -391,7 +391,7 @@ fn browser_cache(f: &FactSet) -> Option<Out> {
     let own: Vec<&PageFile> =
         files.iter().filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other)).collect();
     if own.is_empty() {
-        return Some(Out::new(Status::Info, "The page names no files of its own").from(f, &FILES));
+        return Some(Out::new(Status::Good, "The page names no files of its own").from(f, &FILES));
     }
     let short = own.iter().filter(|x| x.keep_seconds.unwrap_or(0) < 30 * DAY).count();
     // Hosts write a year as 365 days, 360 days or 12 months of 30 days.

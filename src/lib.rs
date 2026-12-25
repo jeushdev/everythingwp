@@ -7,6 +7,7 @@ pub mod audit;
 pub mod cause;
 pub mod checks;
 pub mod collect;
+pub mod compare;
 pub mod config;
 pub mod facts;
 pub mod net;

@@ -1,5 +1,6 @@
 //! Reports read results. They don't work anything out themselves.
 
+pub mod compare;
 pub mod html;
 pub mod json;
 pub mod text;

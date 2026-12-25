@@ -16,6 +16,12 @@ struct Cli {
 enum Command {
     /// Audit a website, or up to five of its pages
     Audit(app::audit::Args),
+    /// Compare two audits of the same site, before and after
+    Compare(app::saved::CompareArgs),
+    /// List saved audits
+    Audits(app::saved::ListArgs),
+    /// Make a saved audit's reports again, for example after changing your brand
+    Report(app::saved::ReportArgs),
     /// Put your name, logo and colour on reports
     Brand(app::brand::Args),
     /// Teach an AI agent to use everythingwp
@@ -29,9 +35,16 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let json = matches!(&cli.command, Some(Command::Audit(a)) if a.json);
+    let json = match &cli.command {
+        Some(Command::Audit(a)) => a.json,
+        Some(Command::Compare(a)) => a.json,
+        _ => false,
+    };
     let outcome = match cli.command {
         Some(Command::Audit(a)) => app::audit::run(a),
+        Some(Command::Compare(a)) => app::saved::run_compare(a),
+        Some(Command::Audits(a)) => app::saved::run_list(a),
+        Some(Command::Report(a)) => app::saved::run_report(a),
         Some(Command::Brand(a)) => app::brand::run(a),
         Some(Command::Skill(a)) => app::skill::run(a),
         Some(Command::Explain { topic }) => app::explain::run(topic),
