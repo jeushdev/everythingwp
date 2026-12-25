@@ -9,6 +9,8 @@
 #   practice.sh off all 8082       back to the healthy site
 #   practice.sh list               show every fault
 #   practice.sh start              start the services again after a restart
+#
+# HTTPS runs 1000 ports higher. Trust it with SSL_CERT_FILE=$EWP_LAB/cert.pem.
 set -euo pipefail
 
 LAB="${EWP_LAB:-/opt/everythingwp-practice}"
@@ -32,6 +34,7 @@ start() {
 base_config() {
   mkdir -p "$LAB/conf.d" "$LAB/cache"
   [ -f "$LAB/wp-cli.phar" ] || curl -fsSL -o "$LAB/wp-cli.phar" https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+  [ -f "$LAB/cert.pem" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=everythingwp practice" -addext "basicConstraints=critical,CA:FALSE" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" -keyout "$LAB/key.pem" -out "$LAB/cert.pem" 2>/dev/null
   cat > "$LAB/php.ini" <<EOF
 memory_limit = 256M
 max_input_vars = 3000
@@ -74,7 +77,7 @@ write_nginx() {
   local port=$1 s faults; s="$(site "$port")"; faults="$(cat "$s/nginx-faults" 2>/dev/null || true)"
   local gzip="gzip on; gzip_vary on; gzip_types text/css application/javascript text/javascript application/json image/svg+xml;"
   local expires='expires 1y; add_header Cache-Control "public, immutable";'
-  local cache='fastcgi_cache pages; fastcgi_cache_key "$http_host$request_uri"; fastcgi_cache_valid 200 10m; fastcgi_cache_bypass $skip; fastcgi_no_cache $skip; fastcgi_ignore_headers Cache-Control Expires Set-Cookie; add_header X-Cache $upstream_cache_status;'
+  local cache='fastcgi_cache pages; fastcgi_cache_key "$scheme$http_host$request_uri"; fastcgi_cache_valid 200 10m; fastcgi_cache_bypass $skip; fastcgi_no_cache $skip; fastcgi_ignore_headers Cache-Control Expires Set-Cookie; add_header X-Cache $upstream_cache_status;'
   local extra="" wall="" static=""
   is_in no_compression "$faults" && gzip="gzip off;"
   is_in no_browser_cache "$faults" && expires=""
@@ -85,6 +88,9 @@ write_nginx() {
   cat > "$LAB/conf.d/$port.conf" <<EOF
 server {
   listen 127.0.0.1:$port;
+  listen 127.0.0.1:$((port + 1000)) ssl;
+  ssl_certificate $LAB/cert.pem;
+  ssl_certificate_key $LAB/key.pem;
   server_name _;
   root $s/www;
   index index.php;
@@ -122,6 +128,12 @@ setup() {
 define( 'WP_ENVIRONMENT_TYPE', 'production' );
 define( 'WP_MEMORY_LIMIT', '128M' );
 define( 'DISABLE_WP_CRON', true );
+// The same site answers on plain HTTP and, 1000 ports higher, on HTTPS.
+if ( ! empty( $_SERVER['HTTP_HOST'] ) ) {
+	$ewp_base = ( empty( $_SERVER['HTTPS'] ) ? 'http' : 'https' ) . '://' . $_SERVER['HTTP_HOST'];
+	define( 'WP_HOME', $ewp_base );
+	define( 'WP_SITEURL', $ewp_base );
+}
 PHP
   # The stock file guards WP_DEBUG with an if; drop it so the debug fault can set it.
   sed -i "/if ( ! defined( 'WP_DEBUG' ) )/,/^}/d" "$s/www/wp-config.php"
@@ -155,5 +167,5 @@ case "${1:-}" in
   on|off) toggle "$1" "${2:?fault}" "${3:?port}";;
   list) printf '%s\n' $PHP_FAULTS $NGINX_FAULTS;;
   start) start;;
-  *) sed -n '2,14p' "$0"; exit 2;;
+  *) sed -n '2,16p' "$0"; exit 2;;
 esac

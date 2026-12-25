@@ -4,3 +4,4 @@ pub mod address;
 pub mod cache;
 pub mod html;
 pub mod site_health;
+pub mod wp_login;

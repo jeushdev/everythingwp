@@ -3,6 +3,7 @@
 pub mod audit;
 pub mod brand;
 pub mod explain;
+pub mod login;
 pub mod saved;
 pub mod skill;
 

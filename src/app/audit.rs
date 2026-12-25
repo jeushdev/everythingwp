@@ -1,5 +1,6 @@
 //! `everythingwp audit`: collect facts, run the checks, save the results.
 
+use super::login::Collected;
 use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, write, yes};
 use crate::audit::{Audit, new_folder};
 use crate::collect::{address, site_health};
@@ -26,6 +27,9 @@ pub struct Args {
     /// Confirm that the Site Health files came from this website
     #[arg(long, help_heading = "WordPress dashboard")]
     pub same_site: bool,
+    /// Facts saved earlier by `everythingwp login`
+    #[arg(long, value_name = "FILE", help_heading = "Other access")]
+    pub facts: Option<PathBuf>,
     /// Print a short result as JSON, for agents and scripts
     #[arg(long, help_heading = "Output")]
     pub json: bool,
@@ -155,12 +159,34 @@ fn dashboard(args: &Args, site: &Url, asking: bool) -> Result<(FactSet, Vec<Stri
     Ok((facts, warnings))
 }
 
+/// Adds facts that the login command saved earlier.
+fn collected(path: &Path, site: &Url, facts: &mut FactSet, warnings: &mut Vec<String>) -> Result<(), Stop> {
+    let c = Collected::load(path).map_err(|m| Stop::new(Exit::Usage, m, ""))?;
+    let name = site_name(site);
+    if !same_host(&c.site, &name) {
+        return Err(Stop::new(
+            Exit::Usage,
+            format!("The facts file is about {}, not {name}.", crate::text::clean(&c.site, 80)),
+            "",
+        ));
+    }
+    let days = jiff::Timestamp::now().duration_since(c.made).as_hours() / 24;
+    if days >= 7 {
+        warnings.push(format!("The WordPress login facts are {days} days old, so some may have changed."));
+    }
+    facts.merge(c.facts);
+    Ok(())
+}
+
 pub fn run(args: Args) -> Outcome {
     let asking = can_ask(args.no_questions || args.json);
     let list = addresses(&args.addresses)?;
     let (first, _) =
         list.first().cloned().ok_or_else(|| Stop::new(Exit::Usage, "No website address was given.", ""))?;
-    let (site_facts, warnings) = dashboard(&args, &first, asking)?;
+    let (mut site_facts, mut warnings) = dashboard(&args, &first, asking)?;
+    if let Some(path) = &args.facts {
+        collected(path, &first, &mut site_facts, &mut warnings)?;
+    }
 
     let mut named = guard::Named::default();
     if args.allow_private {

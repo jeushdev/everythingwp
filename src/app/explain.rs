@@ -6,6 +6,10 @@ use super::{Exit, Outcome, print_out};
 pub enum Topic {
     /// Saving the two Site Health pages from the WordPress dashboard
     SiteHealth,
+    /// Using a WordPress application password
+    Login,
+    /// Getting a free Google key for the speed test
+    GoogleKey,
     /// What each exit code means
     ExitCodes,
 }
@@ -26,6 +30,33 @@ Site Health is a page in every WordPress dashboard. everythingwp reads two thing
 Delete both files afterwards. The saved page holds temporary security codes, and the
 Info text describes the site in detail. everythingwp reads only the results it needs.";
 
+pub const LOGIN: &str = "\
+An application password is a separate password that WordPress makes for one program. It
+saves copying the Site Health pages, but shows less: no memory limit, and few of
+WordPress's own warnings. Security plugins such as Wordfence can switch it off.
+
+Run this yourself, because it asks for the password:
+
+   everythingwp login example.com
+
+It opens WordPress's own approval page, reads the facts, deletes the password from the
+website and forgets it. Only the facts are saved. The site must use HTTPS.
+
+Add --save to keep the password in this computer's password store for later audits. It can
+do everything its user can do, so save it only on a computer you trust.";
+
+pub const GOOGLE_KEY: &str = "\
+Google's speed test needs a key. It's free.
+
+1. Open https://console.cloud.google.com/apis/credentials and sign in. Make a project if
+   Google asks for one.
+2. In the API library, switch on “PageSpeed Insights API” and “Chrome UX Report API”.
+3. Go back to Credentials and choose Create credentials, API key.
+4. Edit the key. Under API restrictions choose “Restrict key” and tick only those two.
+5. Save it here by running: everythingwp key set
+
+With a key, Google receives the address of each page you audit.";
+
 pub const EXIT_CODES: &str = "\
 0  The audit worked. The site can still have problems.
 1  Something went wrong on this computer, such as a file that can't be saved.
@@ -37,6 +68,8 @@ pub const EXIT_CODES: &str = "\
 pub fn run(topic: Topic) -> Outcome {
     print_out(match topic {
         Topic::SiteHealth => SITE_HEALTH,
+        Topic::Login => LOGIN,
+        Topic::GoogleKey => GOOGLE_KEY,
         Topic::ExitCodes => EXIT_CODES,
     });
     Ok(Exit::Worked)

@@ -12,4 +12,5 @@ pub mod config;
 pub mod facts;
 pub mod net;
 pub mod report;
+pub mod secrets;
 pub mod text;

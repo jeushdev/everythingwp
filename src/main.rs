@@ -16,6 +16,13 @@ struct Cli {
 enum Command {
     /// Audit a website, or up to five of its pages
     Audit(app::audit::Args),
+    /// Collect facts with a WordPress application password. Run this yourself
+    Login(app::login::Args),
+    /// Save or delete a Google key for the speed test. Run this yourself
+    Key {
+        #[command(subcommand)]
+        command: app::login::KeyCommand,
+    },
     /// Compare two audits of the same site, before and after
     Compare(app::saved::CompareArgs),
     /// List saved audits
@@ -42,6 +49,8 @@ fn main() -> ExitCode {
     };
     let outcome = match cli.command {
         Some(Command::Audit(a)) => app::audit::run(a),
+        Some(Command::Login(a)) => app::login::run(a),
+        Some(Command::Key { command }) => app::login::run_key(command),
         Some(Command::Compare(a)) => app::saved::run_compare(a),
         Some(Command::Audits(a)) => app::saved::run_list(a),
         Some(Command::Report(a)) => app::saved::run_report(a),
