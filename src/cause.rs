@@ -949,6 +949,16 @@ mod tests {
         let s = Sample { redirect_ms: 1250.0, connect_ms: 900.0, trip_ms: 220.0, server_ms: 450.0 };
         p.facts.put(&TIMING, Timing { samples: vec![s; 3] }, A);
         p.facts.put(&REDIRECTS, 1, A);
+        let facts = Facts { site: FactSet::default(), pages: vec![p.clone()] };
+        let named = |f: &Facts| {
+            let all = checks::run(f, date(2026, 12, 25));
+            all.iter().find(|r| r.id == "redirects").unwrap().status
+        };
+        assert_eq!(named(&facts), Status::Good, "the page is slow by itself here");
+        let mut quick = facts.clone();
+        let s = Sample { redirect_ms: 900.0, connect_ms: 50.0, trip_ms: 15.0, server_ms: 100.0 };
+        quick.pages[0].facts.put(&TIMING, Timing { samples: vec![s; 3] }, A);
+        assert_eq!(named(&quick), Status::Problem);
         let d = one(p);
         assert_eq!(d.kind, Kind::FarAway);
         assert!(d.summary.contains("A redirect takes 1.2 seconds"), "{}", d.summary);

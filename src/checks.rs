@@ -181,7 +181,13 @@ const CHECKS: [About; 24] = [
         Some("No scripts in the head without defer or async (Google), and at most 5 style files (our own limit)"),
         &[]
     ),
-    about!("redirects", Page, "Redirects", Some("Fewer than two (Google)"), &[]),
+    about!(
+        "redirects",
+        Page,
+        "Redirects",
+        Some("Fewer than two (Google), and none that makes the wait too long (our own rule)"),
+        &[]
+    ),
     about!(
         "google-score",
         Page,
@@ -556,12 +562,20 @@ fn blocking(f: &FactSet) -> Option<Out> {
 
 fn redirects(f: &FactSet) -> Option<Out> {
     let n = f.get(&REDIRECTS)? as usize;
-    let out = if n >= 2 {
-        let lost = f.get(&TIMING).map_or(0.0, |t| t.middle(|s| s.redirect_ms));
+    let t = f.get(&TIMING).unwrap_or_default();
+    let (lost, whole) = (t.middle(|s| s.redirect_ms), t.middle(Sample::whole_ms));
+    // One redirect is normal, unless the wait is too long and the redirect is what makes it so.
+    let own = t.middle(Sample::page_ms);
+    let costly = n == 1 && whole > 800.0 && (lost > own || own <= 800.0);
+    let out = if n >= 2 || costly {
         Out::new(Status::Problem, format!("{n} before the page, taking {}", seconds(lost))).fix(fix(
             Group::WorthFixing,
             "Send visitors straight to the page",
-            format!("Visitors are redirected {} times before the page loads, which adds {}.", number_word(n), seconds(lost)),
+            format!(
+                "Visitors are redirected {} before the page loads, which adds {}.",
+                if n == 1 { "once".into() } else { format!("{} times", number_word(n)) },
+                seconds(lost)
+            ),
             "Point menus, adverts and old addresses straight at the final one. In the hosting panel or redirect plugin, replace each chain with a single redirect.",
             "Under an hour",
         ))
