@@ -121,10 +121,14 @@ pub fn diagnose(facts: &Facts, results: &[CheckResult], today: Date) -> Diagnosi
         .iter()
         .filter(|r| r.status == Status::Problem)
         .filter(|r| !(covered && matches!(r.id.as_str(), "autoloaded-options" | "php-code-cache")))
-        .filter(|r| !(r.id == "redirects" && main.is_some_and(|v| v.kind == Kind::Redirects)))
+        // Shrinking the large images is the job when that alone would bring the page under the limit.
+        .filter(|r| {
+            let page = r.page.and_then(|p| facts.pages.get(p));
+            !(r.id == "page-size" && page.is_some_and(|p| images_are_the_weight(&p.facts)))
+        })
         .filter_map(|r| r.fix.as_ref())
         .collect();
-    rest.sort_by_key(|f| f.group);
+    rest.sort_by_key(|f| (f.group, f.title == "Make the page lighter"));
     rest.into_iter().for_each(&mut push);
     let more = fixes.len().saturating_sub(MOST_FIXES);
     fixes.truncate(MOST_FIXES);
@@ -151,6 +155,23 @@ pub fn diagnose(facts: &Facts, results: &[CheckResult], today: Date) -> Diagnosi
             more,
         },
     }
+}
+
+fn images_are_the_weight(f: &FactSet) -> bool {
+    let images = checks::large_images(f).map_or(0, |l| l.1);
+    let total = f.get(&PAGE_BYTES).unwrap_or(0);
+    f.get(&PAGE_CUT) != Some(true) && images > 0 && total.saturating_sub(images) <= 5000 * 1024
+}
+
+/// A time next to its limit. Two decimals when one would make them look the same.
+fn against(ms: f64, limit: f64) -> String {
+    if seconds(ms) == seconds(limit) { format!("{:.2} seconds", (ms / 10.0).ceil() / 100.0) } else { seconds_long(ms) }
+}
+
+/// The work of building a page, named after WordPress only when we know it's there.
+fn builder(f: &FactSet, facts: &Facts) -> &'static str {
+    let inside = facts.site.source(&PHP_VERSION).is_some_and(|s| s >= Source::Dashboard);
+    if inside || f.get(&WORDPRESS_SEEN) != Some(false) { "WordPress" } else { "the website" }
 }
 
 fn rank(k: Kind) -> u8 {
@@ -211,8 +232,18 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     let server = t.middle(|s| s.server_ms);
     let redirect = t.middle(|s| s.redirect_ms);
     let own = t.middle(Sample::page_ms);
-    let wait =
-        format!("Visitors wait {} before anything can appear, and 0.8 seconds or less is good.", seconds_long(whole));
+    let wait = if whole > WAIT_LIMIT || server <= SERVER_LIMIT {
+        format!(
+            "Visitors wait {} before anything can appear, and 0.8 seconds or less is good.",
+            against(whole, WAIT_LIMIT)
+        )
+    } else {
+        format!(
+            "The server takes {} to answer, and 0.6 seconds or less is good. The whole wait, {}, is still within its own limit of 0.8 seconds.",
+            against(server, SERVER_LIMIT),
+            seconds_long(whole)
+        )
+    };
 
     if varies(&t) {
         let (low, high) = t.range(Sample::whole_ms);
@@ -230,34 +261,54 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
         };
     }
     if slow(whole, server) {
-        // Redirects count as the cause only when they take longer than the page itself.
-        if redirect > own {
-            let n = f.get(&REDIRECTS).unwrap_or(1) as usize;
-            return Verdict {
+        let n = f.get(&REDIRECTS).unwrap_or(1).max(1) as usize;
+        let named = if n == 1 { "a redirect".to_string() } else { format!("{} redirects", number_word(n)) };
+        let straight = |group: Group| {
+            fix(
+                group,
+                "Send visitors straight to the page",
+                format!(
+                    "{} before the page takes {}. The page itself takes {}.",
+                    checks::capital(&named).replace("A redirect", "The redirect"),
+                    seconds_long(redirect),
+                    seconds_long(own)
+                ),
+                "Point menus, adverts and old addresses straight at the final one. In the hosting panel or redirect plugin, replace each chain with a single redirect.",
+                "Under an hour",
+            )
+        };
+        let page_slow = slow(own, server);
+        // Without the redirect the page would be fast, or the redirect takes the larger half.
+        if redirect > own || (!page_slow && redirect > 0.0) {
+            let mut v = Verdict {
                 kind: Kind::Redirects,
                 sure: Some(Sure::Likely),
                 headline: format!("Visitors are redirected before your {name} loads"),
                 summary: format!(
-                    "{wait} Most of that, {}, is spent on {} before the page itself is even asked for.",
-                    seconds_long(redirect),
-                    if n == 1 { "a redirect".into() } else { format!("{} redirects", number_word(n)) }
+                    "{wait} {} of that is spent on {named} before the page itself is even asked for. The page alone takes {}, {}",
+                    capital(&seconds_long(redirect)),
+                    seconds_long(own),
+                    if page_slow { "which is slow as well." } else { "which is good." }
                 ),
                 reasons: vec![],
-                fixes: vec![fix(
-                    Group::LikelyCause,
-                    "Send visitors straight to the page",
-                    format!(
-                        "The redirects take {}, longer than the page's own {}.",
-                        seconds_long(redirect),
-                        seconds_long(own)
-                    ),
-                    "Point menus, adverts and old addresses straight at the final one. In the hosting panel or redirect plugin, replace each chain with a single redirect.",
-                    "Under an hour",
-                )],
+                fixes: vec![straight(Group::LikelyCause)],
             };
+            if page_slow {
+                let under = slow_server(f, facts, &t, &name, &wait, today);
+                v.reasons = under.reasons;
+                v.fixes.extend(under.fixes);
+            }
+            return v;
         }
-        if slow(own, server) {
-            return slow_server(f, facts, &t, &name, &wait, today);
+        if page_slow {
+            let mut v = slow_server(f, facts, &t, &name, &wait, today);
+            // Naming the redirect matters once removing it would save a noticeable part.
+            if redirect > whole * 0.15 {
+                v.summary.push_str(&format!(" {} takes {} of the wait.", capital(&named), seconds_long(redirect)));
+                let group = v.fixes.first().map_or(Group::PossibleCause, |x| x.group);
+                v.fixes.insert(v.fixes.len().min(1), straight(group));
+            }
+            return v;
         }
     }
     // The normal visit is fast. Is WordPress slow whenever the cache doesn't help?
@@ -270,12 +321,25 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
             return Verdict {
                 kind: Kind::SlowUncached,
                 sure: Some(sure),
-                headline: "Most visitors get a fast page, but building it is slow".into(),
-                summary: format!(
-                    "A stored copy of the {name} arrives in {}. When WordPress has to build it, visitors wait {}. That affects shopping carts, logged-in people and the first visit after a change.",
-                    seconds_long(own),
-                    seconds_long(u_own)
-                ),
+                headline: if seen.hit().is_some() {
+                    "Most visitors get a fast page, but building it is slow".into()
+                } else {
+                    "Most visitors seem to get a fast page, but building it looks slow".into()
+                },
+                summary: if seen.hit().is_some() {
+                    format!(
+                        "A stored copy of the {name} arrives in {}. When {} has to build it, visitors wait {}. That affects shopping carts, logged-in people and the first visit after a change.",
+                        seconds_long(own),
+                        builder(f, facts),
+                        seconds_long(u_own)
+                    )
+                } else {
+                    format!(
+                        "The {name} normally arrives in {}. With an extra tag that makes most caches step aside, it takes {}. The site doesn't say it uses a cache, so the difference in time is our only evidence. If we're right, shopping carts, logged-in people and the first visit after a change get the slow page.",
+                        seconds_long(own),
+                        seconds_long(u_own)
+                    )
+                },
                 reasons,
                 fixes: vec![underneath],
             };
@@ -326,9 +390,9 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
         return Verdict {
             kind: Kind::FarAway,
             sure: Some(if trip > 100.0 { Sure::Likely } else { Sure::Possible }),
-            headline: "Most of the wait is spent reaching your website, not building the page".into(),
+            headline: "Your page spends more time travelling than being built".into(),
             summary: format!(
-                "{wait} About {} of that goes on the connection. The server is far from where we tested, or the network between them is slow.",
+                "{wait} About {} goes on reaching the server for the page itself. The server is far from where we tested, or the network between them is slow.",
                 seconds_long(travel)
             ),
             reasons: vec![],
@@ -348,6 +412,9 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
             )],
         };
     }
+    let who = builder(f, facts);
+    // Just over the server's limit alone is weaker evidence than a wait people notice.
+    let sure = if t.middle(Sample::whole_ms) > WAIT_LIMIT { Sure::Likely } else { Sure::Possible };
     let u = f.get(&TIMING_UNCACHED).filter(|_| !seen.skip_failed);
     let u_own = u.as_ref().map(|u| u.middle(Sample::page_ms));
     let u_slow = u.as_ref().is_none_or(|u| slow(u.middle(Sample::page_ms), u.middle(|s| s.server_ms)));
@@ -356,14 +423,14 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
         if hit.layer == Layer::Hosting && u_slow {
             return Verdict {
                 kind: Kind::HostingOverloaded,
-                sure: Some(Sure::Likely),
+                sure: Some(sure),
                 headline: "Your website's hosting is slow to answer".into(),
                 summary: format!(
-                    "{wait} The page was already stored and ready to send, so WordPress had little to do. That points to a busy or underpowered server."
+                    "{wait} The page was already stored and ready to send, so {who} had little to do. That points to a busy or underpowered server."
                 ),
                 reasons: vec![],
                 fixes: vec![fix(
-                    Group::LikelyCause,
+                    sure.group(),
                     "Ask the host why the server is slow",
                     format!(
                         "Even a ready-made copy of the page took {}. A stored copy should take a fraction of a second.",
@@ -392,10 +459,10 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
     if f.get(&PRIVATE_PAGE) == Some(true) {
         return Verdict {
             kind: Kind::SlowPrivatePage,
-            sure: Some(Sure::Likely),
+            sure: Some(sure),
             headline: format!("Your {name} is slow, and caching can't help it"),
             summary: format!(
-                "{wait} This page is different for every person, so WordPress has to build it each time. Something in WordPress or the hosting is slow."
+                "{wait} This page is different for every person, so {who} has to build it each time. Something in {who} or the hosting is slow."
             ),
             reasons,
             fixes: vec![underneath],
@@ -409,8 +476,15 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
         ));
     }
     let why = match present {
-        Some(l) if l.layer == Layer::Hosting => format!("{} has a cache, but it didn't send a stored copy of this page. WordPress built the page again for each visit.", capital(&l.name)),
-        _ => "WordPress builds the whole page again each time someone visits. A page cache saves a ready-made copy and sends that instead.".into(),
+        Some(l) if l.layer == Layer::Hosting => format!(
+            "{} has a cache, but it didn't send a stored copy of this page. {} built the page again for each visit.",
+            capital(&l.name),
+            capital(who)
+        ),
+        _ => format!(
+            "{} builds the whole page again each time someone visits. A page cache saves a ready-made copy and sends that instead.",
+            capital(who)
+        ),
     };
     let title = if present.is_some_and(|l| l.layer == Layer::Hosting) {
         "Get the page cache working"
@@ -424,15 +498,20 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
     };
     Verdict {
         kind: Kind::NoPageCache,
-        sure: Some(Sure::Likely),
+        sure: Some(sure),
         headline,
         summary: format!(
-            "This is the most likely reason it feels slow. {wait} {title_ing} should help most visitors. Building the page is also slow in itself, so that cause still needs to be found.",
+            "{lead} {wait} {title_ing} should help most visitors. Building the page is also slow in itself, so that cause still needs to be found.",
+            lead = if sure == Sure::Likely {
+                "This is the most likely reason it feels slow."
+            } else {
+                "This is one possible reason, and the page is only a little slow."
+            },
             title_ing =
                 if title.starts_with("Get") { "Getting the page cache to work" } else { "Turning on page caching" }
         ),
         reasons,
-        fixes: vec![fix(Group::LikelyCause, title, why, &how, "About an hour"), underneath],
+        fixes: vec![fix(sure.group(), title, why, &how, "About an hour"), underneath],
     }
 }
 
@@ -505,8 +584,8 @@ fn find_out_why(f: &FactSet, facts: &Facts, today: Date, takes: f64, cached: boo
 /// The server is fine. Is the page itself the problem?
 fn page_itself(f: &FactSet, own: f64, name: &str) -> Verdict {
     let fast = format!("The first response arrives in {}, which is good.", seconds_long(own));
-    if let Some(g) = f.get(&GOOGLE).filter(|g| g.main_content_ms.is_some_and(|m| m > 2500.0)) {
-        return heavy(f, &g, &fast, name);
+    if let Some(v) = heavy(f, &fast, name) {
+        return v;
     }
     let (large, size) = checks::large_images(f).unwrap_or((0, 0));
     let total = f.get(&PAGE_BYTES).unwrap_or(0);
@@ -531,32 +610,65 @@ fn page_itself(f: &FactSet, own: f64, name: &str) -> Verdict {
     )
 }
 
-/// Google split the main content's time into four parts. The largest names the cause.
-fn heavy(f: &FactSet, g: &GoogleTest, fast: &str, name: &str) -> Verdict {
-    let device = if g.mobile { "mobile" } else { "desktop" };
-    let takes = seconds_long(g.main_content_ms.unwrap_or_default());
-    let start = format!(
-        "{fast} In Google's {device} test, though, the main content takes {takes} to show, and 2.5 seconds or less is good."
-    );
-    let Some(p) = g.parts else {
-        return Verdict {
+/// Which of the four parts of the main content's time is the largest.
+fn biggest(p: &MainContentParts) -> &'static str {
+    let parts = [("server", p.server), ("delay", p.load_delay), ("load", p.load), ("render", p.render_delay)];
+    parts.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("server", |x| x.0)
+}
+
+/// Google says the main content shows late. Real visitors count for more than one lab test.
+fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
+    let late = |ms: &f64| *ms > 2500.0;
+    let visitors = f.get(&VISITORS).and_then(|v| Some((v.main_content_ms.filter(late)?, v.parts)));
+    let g = f.get(&GOOGLE).filter(|g| g.main_content_ms.as_ref().is_some_and(late));
+    // How the time splits, and whether that split can be trusted.
+    let (from, takes, split) = match (&visitors, &g) {
+        (Some((ms, parts)), _) if parts.is_some() || g.is_none() => {
+            ("for a quarter of real visits on phones".to_string(), *ms, parts.map(|p| (biggest(&p), true)))
+        }
+        (_, Some(g)) => {
+            let ms = g.main_content_ms?;
+            let device = if g.mobile { "mobile" } else { "desktop" };
+            // Google estimates the total for a slow phone, but often splits the time it saw on
+            // its own fast connection. The split is only used when the two agree.
+            let same = g.parts.filter(|p| (p.total() - ms).abs() < ms * 0.3);
+            let split = if let Some(p) = same {
+                Some((biggest(&p), true))
+            } else if g.savings.total() >= 200.0 {
+                Some((biggest(&g.savings), true))
+            } else {
+                g.parts.map(|p| (biggest(&p), false))
+            };
+            (format!("in Google's {device} test"), ms, split)
+        }
+        _ => return None,
+    };
+    let takes = seconds_long(takes);
+    let start = if visitors.is_some() && from.contains("visits") {
+        format!(
+            "{fast} Even so, {from}, the main content takes {takes} or longer to show, and 2.5 seconds or less is good."
+        )
+    } else {
+        format!("{fast} Even so, {from}, the main content takes {takes} to show, and 2.5 seconds or less is good.")
+    };
+    let Some((biggest, trusted)) = split else {
+        return Some(Verdict {
             kind: Kind::HeavyPage,
             sure: Some(Sure::Possible),
             headline: format!("Your {name} shows its main content late"),
-            summary: format!("{start} Google didn't say which part takes longest."),
+            summary: format!("{start} Google didn't say which part takes longest, so start with the items below."),
             reasons: vec![],
             fixes: vec![],
-        };
+        });
     };
     let late = f.get(&MAIN_IMAGE_LATE) == Some(true);
-    let large = checks::large_images(f).is_some_and(|l| l.0 > 0) || g.image_savings.is_some_and(|b| b > 100_000);
+    let large = checks::large_images(f).is_some_and(|l| l.0 > 0)
+        || g.as_ref().and_then(|g| g.image_savings).is_some_and(|b| b > 100_000);
     let blocking = f.get(&BLOCKING_SCRIPTS).unwrap_or(0) > 0 || f.get(&BLOCKING_STYLES).unwrap_or(0) > 5;
-    let parts = [("server", p.server), ("delay", p.load_delay), ("load", p.load), ("render", p.render_delay)];
-    let biggest = parts.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("server", |x| x.0);
     let (headline, what, agrees, repair) = match biggest {
         "delay" => (
             "The browser finds your main image too late",
-            "Most of that time passes before the browser starts loading the main image.",
+            "The largest part of that is the wait before the browser starts loading the main image.",
             late,
             (
                 "Load the main image right away",
@@ -564,17 +676,17 @@ fn heavy(f: &FactSet, g: &GoogleTest, fast: &str, name: &str) -> Verdict {
             ),
         ),
         "load" => (
-            "Your main image takes too long to download",
-            "Most of that time is spent downloading the main image.",
+            "Your page's images take too long to download",
+            "The largest part of that is downloading images.",
             large,
             (
-                "Make the main image smaller",
-                "Save it as WebP or AVIF at the size the page needs, then check it on a phone.",
+                "Make the images smaller, starting with the main one",
+                "Save them as WebP or AVIF at the size the page needs, then check them on a phone.",
             ),
         ),
         "render" => (
             "Scripts and styles hold your page up",
-            "Most of that time passes after the main content has arrived, while the browser waits for scripts and styles.",
+            "The largest part of that is the browser waiting for scripts and styles before it draws the page.",
             blocking,
             (
                 "Stop scripts and styles from holding the page up",
@@ -582,20 +694,20 @@ fn heavy(f: &FactSet, g: &GoogleTest, fast: &str, name: &str) -> Verdict {
             ),
         ),
         _ => {
-            return Verdict {
+            return Some(Verdict {
                 kind: Kind::Unclear,
                 sure: Some(Sure::NotClear),
                 headline: "Google saw a slower server than we did".into(),
                 summary: format!(
-                    "{start} Google spent most of that waiting for the server, but our own visits were quick. Google may test from further away, or the server may have been busy."
+                    "{start} The largest part of that is waiting for the server, but our own visits were quick. Those visits may come from further away, or the server may have been busy."
                 ),
                 reasons: vec![],
-                fixes: vec![again("Google's test and our own visits disagree about the server.")],
-            };
+                fixes: vec![again("Google's results and our own visits disagree about the server.")],
+            });
         }
     };
-    let sure = if agrees { Sure::Likely } else { Sure::Possible };
-    Verdict {
+    let sure = if agrees && trusted { Sure::Likely } else { Sure::Possible };
+    Some(Verdict {
         kind: Kind::HeavyPage,
         sure: Some(sure),
         headline: headline.into(),
@@ -604,11 +716,11 @@ fn heavy(f: &FactSet, g: &GoogleTest, fast: &str, name: &str) -> Verdict {
         fixes: vec![fix(
             sure.group(),
             repair.0,
-            format!("The main content takes {takes} in Google's {device} test. {what}"),
+            format!("The main content takes {takes} {from}. {what}"),
             repair.1,
             "One to three hours",
         )],
-    }
+    })
 }
 
 #[cfg(test)]
@@ -724,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn redirects_are_the_cause_only_when_they_outlast_the_page() {
+    fn redirects_are_the_cause_when_they_outlast_the_page_or_tip_it_over() {
         let with = |redirect_ms: f64, server_ms: f64| {
             let mut p = page(HOME, 0.0, 200.0, vec![]);
             let s = Sample { redirect_ms, connect_ms: 50.0, trip_ms: 15.0, server_ms };
@@ -734,6 +846,9 @@ mod tests {
         };
         assert_eq!(with(900.0, 200.0), Kind::Redirects);
         assert_ne!(with(300.0, 200.0), Kind::Redirects);
+        // Neither is over its limit alone, but together they are.
+        assert_eq!(with(500.0, 450.0), Kind::Redirects);
+        assert_eq!(with(350.0, 480.0), Kind::Redirects);
         assert_ne!(with(500.0, 1900.0), Kind::Redirects);
     }
 
@@ -780,5 +895,74 @@ mod tests {
         p.facts.put(&MAIN_IMAGE_LATE, true, A);
         let d = one(p);
         assert_eq!((d.kind, d.sure), (Kind::HeavyPage, Some(Sure::Likely)));
+    }
+
+    #[test]
+    fn a_split_that_does_not_add_up_is_not_trusted() {
+        let mut p = page(HOME, 80.0, 90.0, vec![]);
+        p.facts.put(&BLOCKING_SCRIPTS, 4, A);
+        let mut g = GoogleTest { mobile: true, main_content_ms: Some(7000.0), ..Default::default() };
+        // The split Google saw on its fast connection adds up to 0.2 s, not 7.
+        g.parts = Some(MainContentParts { server: 50.0, load_delay: 20.0, load: 10.0, render_delay: 90.0 });
+        p.facts.put(&GOOGLE, g.clone(), Source::Google);
+        assert_eq!(one(p.clone()).sure, Some(Sure::Possible));
+        g.savings.load = 2250.0;
+        g.image_savings = Some(1_500_000);
+        p.facts.put(&GOOGLE, g, Source::Google);
+        let d = one(p);
+        assert_eq!(d.sure, Some(Sure::Likely));
+        assert!(d.headline.contains("images"));
+    }
+    #[test]
+    fn a_redirect_is_named_even_when_distance_is_the_larger_part() {
+        let mut p = page(HOME, 0.0, 0.0, vec![]);
+        let s = Sample { redirect_ms: 1250.0, connect_ms: 900.0, trip_ms: 220.0, server_ms: 450.0 };
+        p.facts.put(&TIMING, Timing { samples: vec![s; 3] }, A);
+        p.facts.put(&REDIRECTS, 1, A);
+        let d = one(p);
+        assert_eq!(d.kind, Kind::FarAway);
+        assert!(d.summary.contains("A redirect takes 1.2 seconds"), "{}", d.summary);
+        assert!(d.fixes.iter().any(|f| f.title == "Send visitors straight to the page"));
+    }
+
+    #[test]
+    fn passing_only_the_servers_own_limit_is_said_with_that_number() {
+        let d = one(page(HOME, 660.0, 680.0, vec![]));
+        assert_eq!((d.kind, d.sure), (Kind::NoPageCache, Some(Sure::Possible)));
+        assert!(d.summary.contains("The server takes 0.7 seconds to answer, and 0.6 seconds or less is good"));
+        assert!(!d.summary.contains("most likely"));
+        assert!(d.fixes.iter().all(|f| f.group != Group::LikelyCause));
+        assert_eq!(against(612.0, 600.0), "0.62 seconds");
+    }
+
+    #[test]
+    fn wordpress_is_not_blamed_when_it_was_not_seen() {
+        let mut p = page(HOME, 1500.0, 1600.0, vec![]);
+        p.facts.put(&WORDPRESS_SEEN, false, A);
+        let d = one(p);
+        assert!(d.fixes[0].why.starts_with("The website builds"), "{}", d.fixes[0].why);
+    }
+
+    #[test]
+    fn timing_alone_is_not_called_a_stored_copy() {
+        let d = one(page(HOME, 80.0, 1600.0, vec![]));
+        assert_eq!((d.kind, d.sure), (Kind::SlowUncached, Some(Sure::Possible)));
+        assert!(!d.summary.contains("stored copy") && d.summary.contains("only evidence"));
+    }
+
+    #[test]
+    fn large_images_are_the_job_when_they_are_the_weight() {
+        let photo = |n: u64| PageFile {
+            name: "a.jpg".into(),
+            kind: FileKind::Image,
+            bytes: n,
+            own: true,
+            keep_seconds: Some(31_536_000),
+            could_save: None,
+        };
+        let mut p = page(HOME, 80.0, 90.0, vec![]);
+        p.facts.put(&FILES, vec![photo(6 << 20)], A);
+        p.facts.put(&PAGE_BYTES, 7 << 20, A);
+        assert!(one(p).fixes.iter().all(|f| f.title != "Make the page lighter"));
     }
 }

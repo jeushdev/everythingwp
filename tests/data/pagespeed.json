@@ -1,0 +1,206 @@
+{
+ "lighthouseResult": {
+  "lighthouseVersion": "13.9.1",
+  "configSettings": {
+   "formFactor": "mobile"
+  },
+  "categories": {
+   "performance": {
+    "score": 0.76
+   }
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "id": "largest-contentful-paint",
+    "score": 0.04,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 7350.9593
+   },
+   "first-contentful-paint": {
+    "id": "first-contentful-paint",
+    "score": 0.99,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 1093.9593
+   },
+   "total-blocking-time": {
+    "id": "total-blocking-time",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0
+   },
+   "cumulative-layout-shift": {
+    "id": "cumulative-layout-shift",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0,
+    "details": {
+     "type": "debugdata",
+     "items": []
+    }
+   },
+   "total-byte-weight": {
+    "id": "total-byte-weight",
+    "score": 0.5,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 2757733,
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "color-contrast": {
+    "id": "color-contrast",
+    "score": 0,
+    "scoreDisplayMode": "binary",
+    "details": {
+     "type": "table",
+     "items": [
+      {
+       "node": {
+        "snippet": "<p style=\"color:#ccc;background:#fff;width:1400px\">"
+       }
+      }
+     ]
+    }
+   },
+   "target-size": {
+    "id": "target-size",
+    "score": 0,
+    "scoreDisplayMode": "binary",
+    "details": {
+     "type": "table",
+     "items": [
+      {
+       "node": {
+        "snippet": "<a href=\"/a\" style=\"font-size:8px\">"
+       }
+      },
+      {
+       "node": {
+        "snippet": "<a href=\"/b\" style=\"font-size:8px\">"
+       }
+      }
+     ]
+    }
+   },
+   "viewport-insight": {
+    "id": "viewport-insight",
+    "score": 1,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0,
+    "metricSavings": {
+     "INP": 0
+    },
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "lcp-breakdown-insight": {
+    "id": "lcp-breakdown-insight",
+    "score": 1,
+    "scoreDisplayMode": "informative",
+    "metricSavings": {
+     "LCP": 0
+    },
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "table",
+       "headings": [
+        {
+         "key": "label",
+         "valueType": "text",
+         "label": "Subpart"
+        },
+        {
+         "key": "duration",
+         "valueType": "ms",
+         "label": "Duration"
+        }
+       ],
+       "items": [
+        {
+         "subpart": "timeToFirstByte",
+         "label": "Time to first byte",
+         "duration": 56.712
+        },
+        {
+         "subpart": "resourceLoadDelay",
+         "label": "Resource load delay",
+         "duration": 61.247
+        },
+        {
+         "subpart": "resourceLoadDuration",
+         "label": "Resource load duration",
+         "duration": 9.155
+        },
+        {
+         "subpart": "elementRenderDelay",
+         "label": "Element render delay",
+         "duration": 37.217
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "image-delivery-insight": {
+    "id": "image-delivery-insight",
+    "score": 0,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 1572689,
+    "metricSavings": {
+     "FCP": 0,
+     "LCP": 2250
+    },
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "render-blocking-insight": {
+    "id": "render-blocking-insight",
+    "score": 0,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 256,
+    "metricSavings": {
+     "FCP": 250,
+     "LCP": 0
+    },
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "lcp-discovery-insight": {
+    "id": "lcp-discovery-insight",
+    "score": 0,
+    "scoreDisplayMode": "numeric",
+    "numericValue": 0,
+    "metricSavings": {
+     "LCP": 0
+    },
+    "details": {
+     "type": "list",
+     "items": []
+    }
+   },
+   "document-latency-insight": {
+    "id": "document-latency-insight",
+    "score": 1,
+    "scoreDisplayMode": "metricSavings",
+    "numericValue": 0,
+    "metricSavings": {
+     "FCP": 0,
+     "LCP": 0
+    },
+    "details": {
+     "type": "checklist",
+     "items": []
+    }
+   }
+  }
+ }
+}

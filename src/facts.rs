@@ -59,6 +59,8 @@ keys! {
     TIMING_UNCACHED: Timing = "page.timing_uncached", "Visits that skip the cache";
     WAIT_MS: f64 = "page.wait_ms", "Whole wait for the first response, in milliseconds";
     SERVER_MS: f64 = "page.server_ms", "The server's own answer, in milliseconds";
+    WORDPRESS_SEEN: bool = "page.wordpress_seen", "The page shows signs of WordPress";
+    PAGE_CUT: bool = "page.cut", "The page was larger than our limit, so only its start was read";
     REDIRECTS: u64 = "page.redirects", "Number of redirects before the page";
     CACHE: CacheSeen = "page.cache", "Page cache labels and proof";
     PRIVATE_PAGE: bool = "page.private_page", "A cart, checkout or account page, which should not be cached";
@@ -274,6 +276,9 @@ pub struct GoogleTest {
     pub total_bytes: Option<u64>,
     /// How the main content time is split, in milliseconds.
     pub parts: Option<MainContentParts>,
+    /// Time Google estimates each kind of repair would save on the main content.
+    #[serde(default)]
+    pub savings: MainContentParts,
     /// Bytes that better sized or better compressed images would save.
     pub image_savings: Option<u64>,
     pub design: Option<Design>,
@@ -285,6 +290,12 @@ pub struct MainContentParts {
     pub load_delay: f64,
     pub load: f64,
     pub render_delay: f64,
+}
+
+impl MainContentParts {
+    pub fn total(&self) -> f64 {
+        self.server + self.load_delay + self.load + self.render_delay
+    }
 }
 
 /// Measurable design results. None means Google's test didn't answer it.
@@ -302,6 +313,9 @@ pub struct VisitorData {
     pub main_content_ms: Option<f64>,
     pub reaction_ms: Option<f64>,
     pub shift: Option<f64>,
+    /// Main content time by part, when that content is an image.
+    #[serde(default)]
+    pub parts: Option<MainContentParts>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

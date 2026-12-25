@@ -296,7 +296,7 @@ fn google(g: &GoogleTest) -> Markup {
             (line("Total Blocking Time, a lab stand-in that isn’t a visitor’s reaction time", g.blocking_ms.map(|x| format!("{x:.0} ms"))))
             (line("Full page weight", g.total_bytes.map(bytes)))
         }
-        @if let Some(p) = g.parts { p { "Main content time by part: server " (seconds(p.server)) ", waiting to start " (seconds(p.load_delay)) ", download " (seconds(p.load)) ", drawing " (seconds(p.render_delay)) "." } }
+        @if let Some(p) = g.parts { p { "Main content time by part: server " (seconds(p.server)) ", waiting to start " (seconds(p.load_delay)) ", download " (seconds(p.load)) ", drawing " (seconds(p.render_delay)) "." @if g.main_content_ms.is_some_and(|m| p.total() < m * 0.7) { " Google timed these on its own fast connection. The total above is its estimate for a slow phone." } } }
         p { "A single test can’t show whether 75% of visits are good. Only visitor data can." }
     }
 }

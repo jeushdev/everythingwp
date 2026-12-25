@@ -3,11 +3,12 @@
 use super::login::Collected;
 use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, write, yes};
 use crate::audit::{Audit, new_folder};
-use crate::collect::{address, site_health};
+use crate::collect::{address, google, site_health};
 use crate::config;
-use crate::facts::{FactSet, Facts};
+use crate::facts::{FINAL_URL, FactSet, Facts, GOOGLE, PAGE_CUT, PHP_VERSION, Source, Visit, WORDPRESS_SEEN};
 use crate::net::{Client, guard};
 use crate::report::{html, json, text};
+use crate::secrets;
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -30,6 +31,12 @@ pub struct Args {
     /// Facts saved earlier by `everythingwp login`
     #[arg(long, value_name = "FILE", help_heading = "Other access")]
     pub facts: Option<PathBuf>,
+    /// Leave out Google's speed test even when a key is saved
+    #[arg(long, help_heading = "Other access")]
+    pub no_google: bool,
+    /// Ask Google to test as a desktop computer instead of a phone
+    #[arg(long, help_heading = "Other access")]
+    pub desktop: bool,
     /// Print a short result as JSON, for agents and scripts
     #[arg(long, help_heading = "Output")]
     pub json: bool,
@@ -178,6 +185,30 @@ fn collected(path: &Path, site: &Url, facts: &mut FactSet, warnings: &mut Vec<St
     Ok(())
 }
 
+/// Google tests the pages that loaded, one after another. It takes up to a minute for each.
+async fn google_test(args: &Args, key: Option<&str>, facts: &mut Facts) {
+    // Google's services are never private, so nothing the person allowed for the site applies.
+    let Ok(client) = google::client() else { return };
+    for page in &mut facts.pages {
+        if page.visit != Visit::Loaded {
+            continue;
+        }
+        let Some(key) = key else {
+            if args.no_google {
+                page.facts.miss(&GOOGLE, "Left out because --no-google was used.");
+            }
+            continue;
+        };
+        let Some(url) = page.facts.get(&FINAL_URL).and_then(|u| Url::parse(&u).ok()) else { continue };
+        if args.allow_private && std::env::var_os("EVERYTHINGWP_TEST_GOOGLE").is_none() {
+            page.facts.miss(&GOOGLE, "Google can't reach a private address.");
+            continue;
+        }
+        eprintln!("  Waiting for Google's speed test, up to a minute…");
+        google::collect(&client, key, &url, args.desktop, &mut page.facts).await;
+    }
+}
+
 pub fn run(args: Args) -> Outcome {
     let asking = can_ask(args.no_questions || args.json);
     let list = addresses(&args.addresses)?;
@@ -201,6 +232,8 @@ pub fn run(args: Args) -> Outcome {
         }
     }
     let client = Client::new(named)?;
+    // The password store runs its own event loop on Linux, so it is read before ours starts.
+    let key = if args.no_google { None } else { secrets::google_key() };
     let mut facts = Facts { site: site_facts, pages: vec![] };
     let say = |s: &str| eprintln!("  {s}…");
     runtime()?.block_on(async {
@@ -208,7 +241,27 @@ pub fn run(args: Args) -> Outcome {
             eprintln!("Looking at {}", crate::text::clean(url.as_str(), 100));
             facts.pages.push(address::collect(&client, url, added, &say).await);
         }
+        google_test(&args, key.as_deref(), &mut facts).await;
     });
+
+    for page in &mut facts.pages {
+        if !args.allow_private
+            && let Visit::Failed(why) = &mut page.visit
+            && why.contains("inside a private network")
+            && !why.contains("redirected")
+        {
+            why.push_str(" To test a site on your own network, add --allow-private.");
+        }
+    }
+    let inside = facts.site.source(&PHP_VERSION).is_some_and(|s| s >= Source::Dashboard);
+    if !inside && facts.pages.iter().any(|p| p.facts.get(&WORDPRESS_SEEN) == Some(false)) {
+        warnings.push("We saw no sign of WordPress in what the site sent. Some sites hide it. If this isn't WordPress, the advice about plugins and WordPress settings doesn't fit.".into());
+    }
+    if facts.pages.iter().any(|p| p.facts.get(&PAGE_CUT) == Some(true)) {
+        warnings.push(
+            "A page was longer than 6 MB, so only its start was read. Files named after that weren't counted.".into(),
+        );
+    }
 
     let used_files = args.info.is_some() || args.status.is_some();
     let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, vec![], warnings);

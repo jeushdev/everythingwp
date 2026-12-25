@@ -176,7 +176,14 @@ impl Client {
                     limits: Limits { time: left, ..limits },
                     ..Request::get(url.clone())
                 })
-                .await?;
+                .await
+                .map_err(|e| match e {
+                    // A site must not be able to talk people into opening their own network.
+                    NetError::Refused(why) if seen.len() > 1 => {
+                        NetError::Refused(format!("The site redirected somewhere unsafe. {why}"))
+                    }
+                    e => e,
+                })?;
             let next = redirect_target(&response);
             let Some(next) = next else {
                 return Ok(Followed { response, redirects: seen.len() - 1, redirect_ms });
@@ -252,8 +259,7 @@ impl Client {
             found.iter().copied().filter(|a| self.named.allows(host, port, a.ip())).collect();
         if allowed.is_empty() {
             return Err(NetError::Refused(format!(
-                "{} is inside a private network, so it wasn't opened. To test a site on your own network, \
-                 type its address and add --allow-private.",
+                "{} is inside a private network, so it wasn't opened.",
                 crate::text::clean(host, 80)
             )));
         }

@@ -425,7 +425,19 @@ fn page_size(f: &FactSet) -> Option<Out> {
     if skipped > 0 {
         value.push_str(&format!(", without {} we couldn't measure", count(skipped, "file", "files")));
     }
-    let out = if total > 5000 * 1024 {
+    let cut = f.get(&PAGE_CUT) == Some(true);
+    if cut {
+        value = format!("Over {}. The page itself was too long to read to the end", bytes(total));
+    }
+    let out = if cut {
+        Out::new(Status::Problem, value).fix(fix(
+            Group::WorthFixing,
+            "Find out why the page itself is so long",
+            "The page without its images and other files is over 6 MB, so we stopped reading it. A normal page is under 0.2 MB.",
+            "View the page's source. Look for the same block repeated many times, very long lists, or images pasted into the page as text.",
+            "One to two hours",
+        ))
+    } else if total > 5000 * 1024 {
         Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Make the page lighter",

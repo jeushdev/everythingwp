@@ -73,12 +73,17 @@ impl Run {
 }
 
 fn run(args: &[&str]) -> Run {
+    run_env(args, &[])
+}
+
+fn run_env(args: &[&str], env: &[(&str, String)]) -> Run {
     let n = COUNT.fetch_add(1, Ordering::SeqCst);
     let home = std::env::temp_dir().join(format!("ewp-test-{}-{n}", std::process::id()));
     let dir = home.join("out");
     let start = Instant::now();
     let mut c = Command::new(env!("CARGO_BIN_EXE_everythingwp"));
     c.args(args).env("EVERYTHINGWP_HOME", &home).env_remove("EVERYTHINGWP_PROXY").stdin(Stdio::null());
+    c.env_remove("EVERYTHINGWP_GOOGLE_KEY").envs(env.iter().map(|(k, v)| (k, v)));
     if args[0] == "audit" {
         c.arg("--json").arg("--out").arg(&dir);
     }
@@ -94,7 +99,8 @@ fn a_private_address_is_refused_unless_named() {
     let s = site(|_, c| page(c, "<p>hello</p>"));
     let r = run(&["audit", &format!("http://127.0.0.1:{}", s.port)]);
     assert_eq!(r.code(), 5);
-    assert!(String::from_utf8_lossy(&r.out.stdout).contains("private network"));
+    let said = String::from_utf8_lossy(&r.out.stdout).to_string();
+    assert!(said.contains("private network") && said.contains("--allow-private"), "{said}");
     assert!(s.seen.lock().unwrap().is_empty(), "nothing may reach the server");
     assert_eq!(audit(&s, "/").code(), 0);
 }
@@ -115,7 +121,10 @@ fn naming_one_address_does_not_open_others() {
             ),
         ),
     });
-    assert_eq!(audit(&s, "/go").code(), 5);
+    let r = audit(&s, "/go");
+    assert_eq!(r.code(), 5);
+    let said = String::from_utf8_lossy(&r.out.stdout).to_string();
+    assert!(said.contains("redirected somewhere unsafe") && !said.contains("allow-private"), "{said}");
     assert_eq!(audit(&s, "/").code(), 0);
     assert!(secret.seen.lock().unwrap().is_empty());
 }
@@ -140,6 +149,8 @@ fn an_endless_page_is_cut_off() {
     });
     let r = audit(&s, "/");
     assert_eq!(r.code(), 0);
+    let said = String::from_utf8_lossy(&r.out.stdout).to_string();
+    assert!(said.contains("only its start was read") && said.contains("too long to read"), "{said}");
     assert!(r.took < Duration::from_secs(60), "{:?}", r.took);
 }
 
@@ -265,4 +276,54 @@ fn missing_answers_stop_with_a_message_instead_of_waiting() {
     assert!(s.seen.lock().unwrap().is_empty(), "it stops before visiting the site");
     let r = run(&["audit", &url, "--allow-private", "--info", info.to_str().unwrap(), "--same-site"]);
     assert_eq!(r.code(), 0);
+}
+
+#[test]
+fn googles_answers_are_used_and_the_key_never_leaks() {
+    const KEY: &str = "AIzaTESTKEY1234567890";
+    let run_with = |code: u16, body: &'static str, crux: &'static str| {
+        let google = site(move |path, c| {
+            let (code, body) = if path.contains("runPagespeed") {
+                (code, body)
+            } else if crux.is_empty() {
+                (404, "{\"error\":{\"code\":404}}")
+            } else {
+                (200, crux)
+            };
+            let _ = write!(
+                c,
+                "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let s = site(|_, c| page(c, "<p>hello</p>"));
+        let r = run_env(
+            &["audit", &format!("http://127.0.0.1:{}/", s.port), "--allow-private"],
+            &[
+                ("EVERYTHINGWP_TEST_GOOGLE", format!("http://127.0.0.1:{}", google.port)),
+                ("EVERYTHINGWP_GOOGLE_KEY", KEY.into()),
+            ],
+        );
+        assert_eq!(r.code(), 0, "Google must never stop an audit");
+        assert!(google.seen.lock().unwrap().iter().all(|p| !p.contains(KEY)), "the key belongs in a header");
+        for name in ["audit.json", "report.html", "report-technical.html", "summary.md"] {
+            assert!(!r.file(name).contains(KEY));
+        }
+        assert!(!String::from_utf8_lossy(&r.out.stderr).contains(KEY));
+        r
+    };
+    let good = run_with(
+        200,
+        include_str!("data/pagespeed.json"),
+        r#"{"record":{"metrics":{"largest_contentful_paint":{"percentiles":{"p75":3300}},"cumulative_layout_shift":{"percentiles":{"p75":"0.02"}}}}}"#,
+    );
+    let html = good.file("report-technical.html");
+    assert!(html.contains("76") && html.contains("3.3 s"));
+    let bad =
+        run_with(400, r#"{"error":{"details":[{"reason":"API_KEY_INVALID"}],"message":"AIzaTESTKEY1234567890"}}"#, "");
+    assert!(
+        bad.file("report-technical.html").contains("didn’t accept the key")
+            || bad.file("audit.json").contains("didn't accept the key")
+    );
+    assert!(run_with(200, "not json", "").file("audit.json").contains("couldn't finish testing"));
 }

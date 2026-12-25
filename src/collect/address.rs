@@ -50,6 +50,8 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
     let address = Source::Address;
     f.put(&REQUESTED, text::clean(start.as_str(), 300), address);
     f.put(&FINAL_URL, text::clean(first.response.url.as_str(), 300), address);
+    f.put(&WORDPRESS_SEEN, wordpress_seen(&first.response), address);
+    f.put(&PAGE_CUT, first.response.cut, address);
     f.put(&REDIRECTS, first.redirects as u64, address);
     let private_path =
         first.response.url.path().split('/').any(|p| matches!(p, "cart" | "checkout" | "my-account" | "basket"));
@@ -71,6 +73,18 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
     say("Measuring the files named in the page");
     measure_files(client, f, &first, &parts).await;
     page
+}
+
+/// Paths and labels that WordPress adds by itself. A site can hide them, so false isn't proof.
+fn wordpress_seen(r: &Response) -> bool {
+    let has = |h: &str, what: &str| r.header(h).is_some_and(|v| v.to_ascii_lowercase().contains(what));
+    if has("link", "api.w.org") || has("x-redirect-by", "wordpress") || has("x-pingback", "xmlrpc.php") {
+        return true;
+    }
+    let text = r.text().to_ascii_lowercase();
+    ["/wp-content/", "/wp-includes/", "/wp-json", "content=\"wordpress", "api.w.org", "wp-block-"]
+        .iter()
+        .any(|s| text.contains(s))
 }
 
 fn problem_with(r: &Response, title: &str) -> Option<Visit> {
