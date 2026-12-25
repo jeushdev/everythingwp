@@ -32,8 +32,9 @@ if [ -n "$folder" ]; then
 	fi
 else
 	found=$(for d in "$PWD" "$HOME" "$HOME"/public_html "$HOME"/www "$HOME"/htdocs "$HOME"/httpdocs \
-		"$HOME"/public_html/* "$HOME"/domains/*/public_html "$HOME"/webapps/* "$HOME"/sites/*/files \
-		/var/www/html /var/www/html/* /var/www/* /var/www/*/htdocs /var/www/*/public_html /srv/www/*; do
+		"$HOME"/public_html/* "$HOME"/* "$HOME"/domains/*/public_html "$HOME"/webapps/* "$HOME"/sites/*/files \
+		/var/www/html /var/www/html/* /var/www/* /var/www/*/htdocs /var/www/*/public_html /var/www/vhosts/*/httpdocs \
+		/home/*/public_html /home/*/htdocs /srv/www/*; do
 		[ -f "$d/wp-includes/version.php" ] && (cd "$d" 2>/dev/null && pwd -P)
 	done | sort -u | head -20)
 	count=$(printf '%s' "$found" | grep -c .)

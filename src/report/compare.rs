@@ -39,18 +39,18 @@ pub fn page(c: &Comparison, brand: &Brand, client: Option<&str>) -> String {
                     p.note { "Speed varies between visits, so only large and steady differences are called a change. The good limit for a normal visit is 0.8 seconds." }
                 }
             }
-            section.band {
+            @if c.comparable || !c.lines.is_empty() { section.band {
                 h2 { "What changed" }
                 @let changed: Vec<&Line> = c.all(Change::Better).chain(c.all(Change::Worse)).collect();
                 @if changed.is_empty() { p { "No check gave a clearly different result." } } @else { (table(&changed)) }
-            }
+            } }
             @let other: Vec<&Line> = c.all(Change::NewlyChecked).chain(c.all(Change::NoLongerChecked)).collect();
             @if !other.is_empty() { section.band { h2 { "Checked only once" } (table(&other)) } }
-            section.band.plane {
+            @if c.comparable || !c.lines.is_empty() { section.band.plane {
                 h2 { "What stayed the same" }
                 @let same: Vec<&Line> = c.all(Change::Same).collect();
                 @if same.is_empty() { p { "Nothing." } } @else { (table(&same)) }
-            }
+            } }
             @if !c.notes.is_empty() { section.band { h2 { "Keep in mind" } ul { @for n in &c.notes { li { (n) } } } } }
         }
         (footer(brand))

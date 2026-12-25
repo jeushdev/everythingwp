@@ -85,7 +85,7 @@ pub fn run_compare(args: CompareArgs) -> Outcome {
     write(&path, &pages::page(&c, &config::load()?.brand, args.client.as_deref()))?;
     if args.json {
         let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-        v["result"] = "ok".into();
+        v["result"] = if c.comparable { "ok" } else { "not_comparable" }.into();
         v["report"] = path.display().to_string().into();
         print_json(&v);
     } else {

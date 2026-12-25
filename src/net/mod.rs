@@ -375,7 +375,9 @@ where
     })?;
     let server_ms = millis(sent);
     let (head, body) = response.into_parts();
-    let (raw, cut) = read_body(body, request.limits.body).await?;
+    // Nobody reads what comes with a redirect, and some servers end it badly.
+    let redirect = head.status.is_redirection() && head.headers.contains_key("location");
+    let (raw, cut) = if redirect { (vec![], false) } else { read_body(body, request.limits.body).await? };
     let encoding =
         head.headers.get("content-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let sent_bytes = raw.len() as u64;

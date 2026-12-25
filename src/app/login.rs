@@ -29,6 +29,8 @@ pub struct Args {
     allow_private: bool,
 }
 
+const REVOKE: &str = "To cancel it, open Users, Profile, Application Passwords in WordPress and revoke “everythingwp”.";
+
 impl Args {
     /// For the guided questions: use the password once, then delete it.
     pub fn once(address: &str, allow_private: bool) -> Args {
@@ -70,9 +72,10 @@ pub fn run(args: Args) -> Outcome {
     }
     let shown = collect(&args)?;
     print_out(&format!(
-        "Saved the facts, without the password, in {}\n\nNow run: everythingwp audit {site} --facts \"{}\"",
+        "Saved the facts, without the password, in {}\n\nNow run: everythingwp audit {site} --facts \"{}\"{}",
         shown.display(),
-        shown.display()
+        shown.display(),
+        if args.allow_private { " --allow-private" } else { "" }
     ));
     Ok(Exit::Worked)
 }
@@ -126,7 +129,7 @@ pub fn collect(args: &Args) -> Result<PathBuf, Stop> {
             let next = if was_saved {
                 format!("To remove the saved password, run: everythingwp login {site} --forget")
             } else {
-                String::new()
+                format!("If you made an application password for this, it may still work. {REVOKE}")
             };
             return Err(Stop::new(Exit::Needs, m, next));
         }
@@ -150,8 +153,13 @@ pub fn collect(args: &Args) -> Result<PathBuf, Stop> {
     } else if rt.block_on(wp_login::forget(&client, &door, &login)) {
         eprintln!("The application password was deleted from the website and forgotten here.");
     } else {
-        eprintln!("The password was forgotten here, but it couldn't be deleted from the website.");
-        eprintln!("To delete it, open Users, Profile, Application Passwords in WordPress and revoke “everythingwp”.");
+        eprintln!("The password was forgotten here, but it couldn't be deleted from the website. {REVOKE}");
+    }
+
+    if facts.facts.is_empty() {
+        return Err(needs(
+            "This WordPress user can't see anything the audit needs, so nothing was saved. Use an administrator's username and application password.".into(),
+        ));
     }
 
     let path = match &args.out {

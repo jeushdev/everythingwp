@@ -58,11 +58,14 @@ pub fn read(text: &str) -> Result<ServerRead, String> {
         warnings.push("The server script stopped early, so some server facts are missing.".to_string());
     }
 
-    let number = |k: &str| values.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0);
-    let whole = |k: &str| values.get(k).and_then(|v| v.parse::<u64>().ok());
+    let number = |k: &str| values.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 0.0 && *n < 1e13);
+    // Larger numbers than any real server has are a broken answer, not a measurement.
+    let whole = |k: &str| values.get(k).and_then(|v| v.parse::<u64>().ok()).filter(|n| *n < 10_u64.pow(15));
     let mut f = FactSet::default();
     let s = Source::Server;
-    if let (Some(load), Some(cores)) = (number("load5"), number("cores").filter(|c| *c >= 1.0)) {
+    if let (Some(load), Some(cores)) =
+        (number("load5").filter(|l| *l < 100_000.0), number("cores").filter(|c| (1.0..10_000.0).contains(c)))
+    {
         f.put(&LOAD_PER_CORE, load / cores, s);
     }
     if let (Some(free), Some(total)) = (number("memory_free_kb"), number("memory_total_kb").filter(|t| *t > 0.0)) {

@@ -617,6 +617,9 @@ fn biggest(p: &MainContentParts) -> &'static str {
     parts.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("server", |x| x.0)
 }
 
+const LARGEST: &str = "The largest part of that is";
+const LOST: &str = "Google estimates that the most time is lost to";
+
 /// Google says the main content shows late. Real visitors count for more than one lab test.
 fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
     let late = |ms: &f64| *ms > 2500.0;
@@ -625,7 +628,7 @@ fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
     // How the time splits, and whether that split can be trusted.
     let (from, takes, split) = match (&visitors, &g) {
         (Some((ms, parts)), _) if parts.is_some() || g.is_none() => {
-            ("for a quarter of real visits on phones".to_string(), *ms, parts.map(|p| (biggest(&p), true)))
+            ("for a quarter of real visits on phones".to_string(), *ms, parts.map(|p| (biggest(&p), false)))
         }
         (_, Some(g)) => {
             let ms = g.main_content_ms?;
@@ -634,11 +637,11 @@ fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
             // its own fast connection. The split is only used when the two agree.
             let same = g.parts.filter(|p| (p.total() - ms).abs() < ms * 0.3);
             let split = if let Some(p) = same {
-                Some((biggest(&p), true))
+                Some((biggest(&p), false))
             } else if g.savings.total() >= 200.0 {
                 Some((biggest(&g.savings), true))
             } else {
-                g.parts.map(|p| (biggest(&p), false))
+                None
             };
             (format!("in Google's {device} test"), ms, split)
         }
@@ -652,14 +655,20 @@ fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
     } else {
         format!("{fast} Even so, {from}, the main content takes {takes} to show, and 2.5 seconds or less is good.")
     };
-    let Some((biggest, trusted)) = split else {
+    let Some((biggest, by_savings)) = split else {
         return Some(Verdict {
             kind: Kind::HeavyPage,
-            sure: Some(Sure::Possible),
+            sure: Some(Sure::NotClear),
             headline: format!("Your {name} shows its main content late"),
-            summary: format!("{start} Google didn't say which part takes longest, so start with the items below."),
+            summary: format!("{start} Google didn't say which part takes longest, so the first step is to find out."),
             reasons: vec![],
-            fixes: vec![],
+            fixes: vec![fix(
+                Group::Unclear,
+                "Find out what delays the main content",
+                format!("The main content takes {takes} {from}, but nothing we measured says why."),
+                "Test the page at pagespeed.web.dev and open “LCP breakdown” under the mobile result. It names the main content and splits its time into parts. Start with the longest part.",
+                "Under half an hour",
+            )],
         });
     };
     let late = f.get(&MAIN_IMAGE_LATE) == Some(true);
@@ -700,14 +709,17 @@ fn heavy(f: &FactSet, fast: &str, name: &str) -> Option<Verdict> {
                 sure: Some(Sure::NotClear),
                 headline: "Google saw a slower server than we did".into(),
                 summary: format!(
-                    "{start} The largest part of that is waiting for the server, but our own visits were quick. Those visits may come from further away, or the server may have been busy."
+                    "{start} {} waiting for the server, but our own visits were quick. Those visits may come from further away, or the server may have been busy.",
+                    if by_savings { LOST } else { LARGEST }
                 ),
                 reasons: vec![],
                 fixes: vec![again("Google's results and our own visits disagree about the server.")],
             });
         }
     };
-    let sure = if agrees && trusted { Sure::Likely } else { Sure::Possible };
+    // Savings are Google's estimate of what a repair gains, not a measured part of the time.
+    let what = if by_savings { what.replace(LARGEST, LOST) } else { what.to_string() };
+    let sure = if agrees { Sure::Likely } else { Sure::Possible };
     Some(Verdict {
         kind: Kind::HeavyPage,
         sure: Some(sure),
@@ -899,6 +911,16 @@ mod tests {
     }
 
     #[test]
+    fn slow_for_visitors_without_a_reason_still_gives_a_first_step() {
+        let mut p = page(HOME, 80.0, 90.0, vec![]);
+        let v = VisitorData { page_level: true, main_content_ms: Some(4200.0), ..Default::default() };
+        p.facts.put(&VISITORS, v, Source::Google);
+        let d = one(p);
+        assert_eq!(d.sure, Some(Sure::NotClear));
+        assert_eq!(d.fixes[0].title, "Find out what delays the main content");
+    }
+
+    #[test]
     fn a_split_that_does_not_add_up_is_not_trusted() {
         let mut p = page(HOME, 80.0, 90.0, vec![]);
         p.facts.put(&BLOCKING_SCRIPTS, 4, A);
@@ -906,13 +928,20 @@ mod tests {
         // The split Google saw on its fast connection adds up to 0.2 s, not 7.
         g.parts = Some(MainContentParts { server: 50.0, load_delay: 20.0, load: 10.0, render_delay: 90.0 });
         p.facts.put(&GOOGLE, g.clone(), Source::Google);
-        assert_eq!(one(p.clone()).sure, Some(Sure::Possible));
+        let d = one(p.clone());
+        assert_eq!((d.kind, d.sure), (Kind::HeavyPage, Some(Sure::NotClear)));
+        assert!(d.summary.contains("Google didn't say which part"));
+        // Even when the server is the largest of parts that don't add up, it isn't named.
+        g.parts = Some(MainContentParts { server: 500.0, load_delay: 60.0, load: 70.0, render_delay: 70.0 });
+        p.facts.put(&GOOGLE, g.clone(), Source::Google);
+        assert!(!one(p.clone()).headline.contains("server"));
         g.savings.load = 2250.0;
         g.image_savings = Some(1_500_000);
         p.facts.put(&GOOGLE, g, Source::Google);
         let d = one(p);
         assert_eq!(d.sure, Some(Sure::Likely));
         assert!(d.headline.contains("images"));
+        assert!(d.summary.contains("Google estimates") && !d.summary.contains("largest part"));
     }
     #[test]
     fn a_redirect_is_named_even_when_distance_is_the_larger_part() {

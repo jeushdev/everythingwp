@@ -107,7 +107,8 @@ Run the same audit again, then:
 everythingwp compare example.com --json
 ```
 
-It compares the two latest audits of that site. Report only the changes it lists. Small
+It compares the two latest audits of that site. If `result` is `not_comparable`, one of the two
+tests was blocked or failed. Say so, and never call that "no change". Report only the changes it lists. Small
 differences in time are normal, and it leaves them out. `everythingwp audits` lists saved audits.
 
 ## Rules

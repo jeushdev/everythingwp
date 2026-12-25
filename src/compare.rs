@@ -53,6 +53,8 @@ pub struct Comparison {
     pub site: String,
     pub before: String,
     pub after: String,
+    /// False when a blocked or failed test left nothing to compare.
+    pub comparable: bool,
     pub headline: String,
     pub cause_before: String,
     pub cause_after: String,
@@ -65,8 +67,31 @@ impl Comparison {
     pub fn all(&self, c: Change) -> impl Iterator<Item = &Line> {
         self.lines.iter().filter(move |l| l.change == c)
     }
+    /// How many separate things changed. One repair often shows up in several places, such as a
+    /// new cache that also shortens the wait, so what follows from another change isn't counted.
     pub fn number(&self, c: Change) -> usize {
-        self.all(c).count() + self.speed.iter().filter(|s| s.change == c).count()
+        const SPEED: [&str; 8] = [
+            "page-cache",
+            "redirects",
+            "autoloaded-options",
+            "php-code-cache",
+            "php-version",
+            "server-load",
+            "object-cache",
+            "plugins",
+        ];
+        let mut ids: Vec<&str> = self.all(c).map(|l| l.check.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let has = |list: &[&str]| ids.iter().any(|id| list.contains(id));
+        let faster = self.speed.iter().any(|s| s.change == c);
+        let follows = |id: &&&str| match **id {
+            "page-size" => has(&["images", "compression"]),
+            "google-score" => faster || ids.len() > 1,
+            _ => false,
+        };
+        let own = ids.iter().filter(|id| !follows(id)).count();
+        own + usize::from(faster && !has(&SPEED))
     }
 }
 
@@ -119,7 +144,23 @@ pub fn compare(a: &Audit, b: &Audit) -> Result<Comparison, String> {
 
     let mut speed = vec![];
     let mut lines = vec![];
+    let mut unusable = vec![];
     for (i, j) in &pairs {
+        // A page that didn't load has no results, which must never read as "no change".
+        let which = [(&a.facts.pages[*i], "first"), (&b.facts.pages[*j], "second")];
+        let bad: Vec<_> = which.iter().filter(|(p, _)| p.visit != Visit::Loaded).collect();
+        if let Some((p, _)) = bad.first() {
+            let test = if bad.len() == 2 { "both tests".into() } else { format!("the {} test", bad[0].1) };
+            let why = match p.visit {
+                Visit::Blocked(_) => format!("the site turned {test} away"),
+                _ => format!("the page didn't load in {test}"),
+            };
+            if many {
+                notes.push(format!("{} isn't compared, because {why}.", b.page_label(*j)));
+            }
+            unusable.push(why);
+            continue;
+        }
         let (p, q) = (&a.facts.pages[*i], &b.facts.pages[*j]);
         let page = b.page_label(*j);
         for (what, k, own) in [("Normal visit", &TIMING, false), ("Visit that skips any cache", &TIMING_UNCACHED, true)]
@@ -158,6 +199,7 @@ pub fn compare(a: &Audit, b: &Audit) -> Result<Comparison, String> {
         site: b.site.clone(),
         before: format!("{} at {}", a.date(), a.time()),
         after: format!("{} at {}", b.date(), b.time()),
+        comparable: unusable.len() < pairs.len(),
         headline: String::new(),
         cause_before: a.diagnosis.headline.clone(),
         cause_after: b.diagnosis.headline.clone(),
@@ -165,7 +207,14 @@ pub fn compare(a: &Audit, b: &Audit) -> Result<Comparison, String> {
         lines,
         notes,
     };
-    c.headline = headline(&c);
+    c.headline = match unusable.first() {
+        Some(why) if !c.comparable => {
+            c.notes.push("Run the audit again once the site lets the test through, then compare.".into());
+            format!("These audits can't be compared, because {why}")
+        }
+        Some(_) => format!("{}, on the pages that loaded both times", headline(&c)),
+        None => headline(&c),
+    };
     Ok(c)
 }
 
@@ -221,6 +270,8 @@ fn line(r: &CheckResult, after: Option<&CheckResult>, f: &FactSet, g: &FactSet, 
         return None;
     }
     let blank = Status::NotChecked;
+    // Without a cache before or after, only the page's speed changed, and that has its own line.
+    let no_cache = r.id == "page-cache" && after.is_some_and(|s| s.status != Status::Good) && r.status != Status::Good;
     let now = after.map_or(blank, |s| s.status);
     let change = match (r.status, now) {
         (Status::NotChecked, Status::NotChecked) => return None,
@@ -235,7 +286,7 @@ fn line(r: &CheckResult, after: Option<&CheckResult>, f: &FactSet, g: &FactSet, 
                 ("google-score", Some(m), Some(n)) => (m - n).abs() < 10.0,
                 _ => false,
             };
-            if wobble || (x == Status::Good && y == Status::Good) {
+            if wobble || no_cache || (x == Status::Good && y == Status::Good) {
                 Change::Same
             } else if step.is_gt() {
                 Change::Better
@@ -329,6 +380,45 @@ mod tests {
         }
         let c = compare(&old, &audit(&[200.0; 3], 1, DAY2)).unwrap();
         assert_eq!(c.number(Change::Better), 1, "fewer large images is better even if some remain");
+    }
+
+    #[test]
+    fn a_blocked_test_is_never_no_change() {
+        let blocked = |at: &str| {
+            let visit = Visit::Blocked("Code 403.".into());
+            let page = PageFacts { url: "https://x.test/".into(), visit, facts: FactSet::default() };
+            let facts = Facts { pages: vec![page], ..Default::default() };
+            let mut a = Audit::new("x.test".into(), Some("Manila".into()), facts, vec![], vec![]);
+            a.made = at.parse().unwrap();
+            a
+        };
+        let c = compare(&audit(&[200.0; 3], 0, DAY1), &blocked(DAY2)).unwrap();
+        assert_eq!(c.headline, "These audits can't be compared, because the site turned the second test away");
+        assert!(!c.comparable && c.lines.iter().all(|l| l.page.is_none()));
+        let c = compare(&blocked(DAY1), &audit(&[200.0; 3], 0, DAY2)).unwrap();
+        assert!(c.headline.ends_with("the first test away"));
+    }
+
+    #[test]
+    fn one_repair_counts_once() {
+        let with_cache = |ms: f64, skip: f64, labels: Vec<CacheLabel>, at: &str| {
+            let mut a = audit(&[ms; 3], 0, at);
+            let f = &mut a.facts.pages[0].facts;
+            f.put(&TIMING_UNCACHED, timing_of(&[skip; 3]), Source::Address);
+            f.put(&CACHE, CacheSeen { labels, ..Default::default() }, Source::Address);
+            let mut b = Audit::new("x.test".into(), Some("Manila".into()), a.facts, vec![], vec![]);
+            b.made = a.made;
+            b
+        };
+        let old = with_cache(1800.0, 1850.0, vec![], DAY1);
+        // The slowness itself was repaired, and there is still no cache.
+        let c = compare(&old, &with_cache(100.0, 110.0, vec![], DAY2)).unwrap();
+        assert_eq!(c.headline, "1 thing got better and nothing got worse", "{:?}", c.lines);
+        assert!(c.all(Change::Better).all(|l| l.check != "page-cache"));
+        // Only a cache was added.
+        let hit = CacheLabel { layer: Layer::Hosting, name: "the hosting".into(), answer: Answer::Hit };
+        let c = compare(&old, &with_cache(60.0, 1850.0, vec![hit], DAY2)).unwrap();
+        assert_eq!(c.headline, "1 thing got better and nothing got worse", "{:?}", c.lines);
     }
 
     #[test]
