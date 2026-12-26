@@ -44,7 +44,10 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq nginx php-fpm php-mysql php-gd php-xml php-mbstring php-curl mariadb-server
-          sudo systemctl stop nginx mariadb || true
+          sudo systemctl stop nginx mariadb mysql || true
+          # GitHub's machines come with another database's files, which MariaDB can't open.
+          sudo rm -rf /var/lib/mysql
+          sudo mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null
       - run: cargo build --locked
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: |
