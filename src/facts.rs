@@ -57,6 +57,7 @@ keys! {
     FINAL_URL: String = "page.final_url", "Address after redirects";
     TIMING: Timing = "page.timing", "Normal visits";
     TIMING_UNCACHED: Timing = "page.timing_uncached", "Visits that skip the cache";
+    FIRST_BUILD: Sample = "page.first_build", "The first visit that skipped the cache";
     WAIT_MS: f64 = "page.wait_ms", "Whole wait for the first response, in milliseconds";
     SERVER_MS: f64 = "page.server_ms", "The server's own answer, in milliseconds";
     WORDPRESS_SEEN: bool = "page.wordpress_seen", "The page shows signs of WordPress";

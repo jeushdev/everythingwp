@@ -2,6 +2,7 @@
 
 use super::{not_checked, status_word, tally_sentence, unlocks};
 use crate::audit::Audit;
+use crate::cause::{SERVER_LIMIT, against};
 use crate::checks::Status;
 use crate::facts::*;
 use crate::text::seconds;
@@ -84,10 +85,24 @@ pub fn summary(a: &Audit) -> String {
         match p.facts.get(&TIMING) {
             Some(t) => {
                 let (low, high) = t.range(Sample::whole_ms);
-                let skip = p.facts.uncached().map_or("not measured".into(), |t| seconds(t.middle(Sample::page_ms)));
+                let mut skip = "not measured".to_string();
+                if let Some(u) = p.facts.uncached() {
+                    skip = format!(
+                        "{}, with {} of it the server's own answer (middle of {} visits",
+                        seconds(u.middle(Sample::page_ms)),
+                        against(u.middle(|s| s.server_ms), SERVER_LIMIT),
+                        u.samples.len()
+                    );
+                    skip.push_str(&match p.facts.get(&FIRST_BUILD) {
+                        Some(first) => {
+                            format!(", without the very first one, which took {})", seconds(first.page_ms()))
+                        }
+                        None => ")".into(),
+                    });
+                }
                 let _ = writeln!(
                     s,
-                    "- {name}: normal visit {} (from {} to {}), skipping the cache {skip}",
+                    "- {name}: normal visit {} (from {} to {}). Skipping the cache: {skip}. Good is 0.8 s for the whole wait and 0.6 s for the server's own answer.",
                     seconds(t.middle(Sample::whole_ms)),
                     seconds(low),
                     seconds(high)

@@ -150,7 +150,10 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
                 @if seconds(low) == seconds(high) { "all took about " (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
                 ". Connecting took " (seconds_long(connect))
                 " and the server’s own answer took " (seconds_long(t.middle(|s| s.server_ms))) "; 0.6 seconds or less is good for that part."
-                @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) "." }
+                @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) ", the middle of " (u.samples.len()) "." }
+                @if let Some(first) = page.facts.get(&FIRST_BUILD).filter(|_| skipped.is_some()) {
+                    " The very first of those visits took " (seconds_long(first.page_ms())) " and isn’t counted."
+                }
                 @if a.proxied { " The visits went through a proxy, so connection times are not reliable." }
             }
         }

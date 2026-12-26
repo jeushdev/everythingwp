@@ -101,6 +101,29 @@ pub fn slow(whole: f64, server: f64) -> bool {
 /// times, and they move by a tenth or so from one audit to the next.
 const CLEARLY: f64 = 1.25;
 
+fn times(t: &Timing) -> (f64, f64) {
+    (t.middle(Sample::page_ms), t.middle(|s| s.server_ms))
+}
+
+pub fn is_slow(t: &Timing) -> bool {
+    let (own, server) = times(t);
+    slow(own, server)
+}
+
+/// Clearly past a limit in the middle, with at least three visits in four past it too.
+fn clearly_slow(t: &Timing) -> bool {
+    let (own, server) = times(t);
+    let past = t.samples.iter().filter(|s| slow(s.page_ms(), s.server_ms)).count();
+    slow(own / CLEARLY, server / CLEARLY) && past * 4 >= t.samples.len() * 3
+}
+
+/// Whether a few more visits could change the answer.
+pub fn near_a_limit(t: &Timing) -> bool {
+    let (own, server) = times(t);
+    let share = (own / WAIT_LIMIT).max(server / SERVER_LIMIT);
+    (0.9..1.6).contains(&share)
+}
+
 pub fn diagnose(facts: &Facts, results: &[CheckResult], today: Date) -> Diagnosis {
     let verdicts: Vec<Verdict> = facts.pages.iter().map(|p| judge(p, facts, today)).collect();
     let mut page = 0;
@@ -213,9 +236,23 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     let mut v = weigh(page, facts, today);
     // The other verdicts already talk about visits that differ, or have no times at all.
     if !matches!(v.kind, Kind::Unclear | Kind::Blocked | Kind::Failed) {
+        v.summary.extend(first_build(&page.facts));
         v.summary.extend(rare_slow_visits(&page.facts));
     }
     v
+}
+
+/// The first visit that skipped the cache, when it was far slower than the ones after it.
+fn first_build(f: &FactSet) -> Option<String> {
+    let first = f.get(&FIRST_BUILD)?.page_ms();
+    let after = f.uncached()?.middle(Sample::page_ms);
+    (first > (after * 2.0).max(1000.0)).then(|| {
+        format!(
+            " The first visit that skipped the cache took {}, and the ones after it about {}. We measured that but can't tell why, so see if it happens again in the next audit.",
+            seconds_long(first),
+            seconds_long(after)
+        )
+    })
 }
 
 /// Middle times hide a visit that was slow by chance, so it gets a sentence of its own.
@@ -224,13 +261,6 @@ fn rare_slow_visits(f: &FactSet) -> Option<String> {
         let far = (t.middle(Sample::whole_ms) * 2.0).max(1000.0);
         let slow = t.samples.iter().filter(|s| s.whole_ms() > far).count();
         let (_, longest) = t.range(Sample::whole_ms);
-        if slow == 1 && t.samples[0].whole_ms() > far {
-            return Some(format!(
-                " The first of {} {kind} took {}, much longer than the rest. If that happens in every audit, pages may be slow to open after a quiet spell.",
-                t.samples.len(),
-                seconds_long(longest)
-            ));
-        }
         (slow > 0).then(|| {
             format!(
                 " {} of {} {kind} took {}{}, much longer than the rest. A busy moment on the server can cause that, so test again at another time.",
@@ -358,8 +388,8 @@ fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     // The normal visit is fast. Is WordPress slow whenever the cache doesn't help?
     let seen = f.get(&CACHE).unwrap_or_default();
     if let Some(u) = f.uncached() {
-        let (u_own, u_server) = (u.middle(Sample::page_ms), u.middle(|s| s.server_ms));
-        let clearly = slow(u_own / CLEARLY, u_server / CLEARLY);
+        let (u_own, u_server) = times(&u);
+        let clearly = clearly_slow(&u);
         if !clearly && slow(u_own, u_server) && u_own > own * 1.5 && !varies(&u) {
             let mut v = page_itself(f, own, &name);
             let (what, ms, limit) = if u_server > SERVER_LIMIT {
@@ -368,9 +398,14 @@ fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
                 ("the wait is", u_own, WAIT_LIMIT)
             };
             v.summary.push_str(&format!(
-                " When no stored copy is used, {what} {}, and {} seconds or less is good. That's too close to the limit to call it a problem.",
+                " When no stored copy is used, {what} {}, and {} seconds or less is good. {}",
                 against(ms, limit),
-                limit / 1000.0
+                limit / 1000.0,
+                if ms > limit * CLEARLY {
+                    "Too many of the visits were faster than that to call it a problem."
+                } else {
+                    "That's too close to call it a problem."
+                }
             ));
             return v;
         }
@@ -642,7 +677,8 @@ fn find_out_why(f: &FactSet, facts: &Facts, today: Date, takes: f64, cached: boo
         (false, false) => "Run the audit again with the two Site Health pages from the WordPress dashboard, which show the usual reasons.",
     });
     let group = if measured { Sure::Possible } else { Sure::NotClear }.group();
-    (reasons, fix(group, "Find out why building a page is slow", why, &how.join(" "), "Two to three hours"))
+    let effort = if measured || looked_inside { "Two to three hours" } else { "About ten minutes to find out more" };
+    (reasons, fix(group, "Find out why building a page is slow", why, &how.join(" "), effort))
 }
 
 /// The server is fine. Is the page itself the problem?
@@ -862,19 +898,29 @@ mod tests {
 
     #[test]
     fn building_a_page_right_at_the_limit_is_not_called_slow() {
-        // Three audits of one real site gave middle answers of 588, 611 and 630 ms.
-        let audit = |server: &[f64]| {
+        // Four audits of one real site, without the first visit of each.
+        let audit = |first: f64, server: &[f64]| {
             let mut p = page(HOME, 80.0, 600.0, vec![label(Layer::Hosting, Answer::Hit)]);
+            p.facts.put(&FIRST_BUILD, timing(80.0, 30.0, &[first]).samples[0], A);
             p.facts.put(&TIMING_UNCACHED, timing(80.0, 30.0, server), A);
             one(p)
         };
-        let d = audit(&[4667.8, 588.3, 598.6, 656.1, 610.5]);
+        let d = audit(4667.8, &[588.3, 598.6, 656.1, 610.5]);
         assert_eq!((d.kind, d.fixes.len()), (Kind::NoSpeedProblem, 0));
-        assert!(d.summary.contains("the server takes 0.62 seconds, and 0.6 seconds or less is good"), "{}", d.summary);
-        assert!(d.summary.contains("The first of 5 visits that skip the cache took 4.7 seconds"), "{}", d.summary);
-        assert_eq!(audit(&[588.1; 5]).kind, Kind::NoSpeedProblem);
-        assert_eq!(audit(&[629.7; 5]).kind, Kind::NoSpeedProblem);
-        assert_eq!(audit(&[900.0; 5]).kind, Kind::SlowUncached);
+        assert!(d.summary.contains("and 0.6 seconds or less is good. That's too close"), "{}", d.summary);
+        assert!(d.summary.contains("The first visit that skipped the cache took 4.7 seconds"), "{}", d.summary);
+        assert_eq!(audit(4954.0, &[766.0, 771.0, 597.0, 578.0]).kind, Kind::NoSpeedProblem);
+        assert_eq!(audit(600.0, &[766.0, 771.0, 760.0, 590.0, 580.0]).kind, Kind::NoSpeedProblem, "only three of five");
+        let d = audit(910.0, &[900.0; 5]);
+        assert_eq!(d.kind, Kind::SlowUncached);
+        assert!(!d.summary.contains("The first visit that"));
+    }
+
+    #[test]
+    fn more_visits_are_worth_it_only_near_a_limit() {
+        let near = |ms: f64| near_a_limit(&timing(10.0, 5.0, &[ms; 5]));
+        assert!(near(560.0) && near(766.0) && near(900.0));
+        assert!(!near(300.0) && !near(1500.0));
     }
 
     #[test]

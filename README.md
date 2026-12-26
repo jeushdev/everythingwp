@@ -391,8 +391,8 @@ how to report a problem privately.
 
 ## Questions
 
-**Will it slow down the site?** An audit opens each page a handful of times and downloads the
-files it names, up to 200 of them. That's about what a few visitors do.
+**Will it slow down the site?** An audit opens each page up to 18 times, one at a time with short
+pauses, and downloads the files it names, up to 200 of them.
 
 **It says the site turned the test away.** A firewall such as Cloudflare or Wordfence blocked
 it. That says nothing about the site's speed. Ask whoever runs the firewall to let you through,

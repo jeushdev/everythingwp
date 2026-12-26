@@ -1,6 +1,7 @@
 //! Looks at a site from the outside, using only its address.
 
 use super::{cache, html};
+use crate::cause;
 use crate::facts::*;
 use crate::net::{Client, Followed, Limits, NetError, Response};
 use crate::text;
@@ -17,6 +18,8 @@ const FILES_BYTES: u64 = 80 << 20;
 /// More rounds of visits only when they fit in this time.
 const TIMING_TIME: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(300);
+/// Extra visits when the time without a cache is close to a limit.
+const MORE_VISITS: usize = 6;
 
 pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dyn Fn(&str)) -> PageFacts {
     let mut page = PageFacts { url: url.to_string(), visit: Visit::Loaded, facts: FactSet::default() };
@@ -108,6 +111,7 @@ fn problem_with(r: &Response, title: &str) -> Option<Visit> {
 struct Visits {
     normal: Round,
     uncached: Round,
+    first_build: Option<Sample>,
 }
 
 /// Visits of one kind, with what the caches said each time.
@@ -119,6 +123,12 @@ struct Round {
 }
 
 impl Round {
+    fn add(&mut self, done: &Followed) {
+        self.timing.samples.push(sample(done));
+        self.labels.push(cache::labels(&done.response));
+        self.notes.push(cache::note(&done.response));
+    }
+
     /// Labels on more than half of the visits. A plugin's note adds one only when no header
     /// already says that the hosting sent a stored copy.
     fn usual(&self) -> Vec<CacheLabel> {
@@ -130,45 +140,66 @@ impl Round {
     }
 }
 
-/// At least three normal visits and three that skip the cache, taken in turns so that a
+/// One visit that skips the cache, then at least three normal visits and three that skip the cache, taken in turns so that a
 /// busy moment affects both.
 async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, Visit> {
     let mut v = Visits::default();
     let began = Instant::now();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis());
-    let mut last_bad = None;
-    for round in 0..5u128 {
-        if round >= 3 && began.elapsed() > TIMING_TIME || began.elapsed() > TIMING_TIME * 4 {
+    let skip = |n: usize| {
+        let mut url = page.clone();
+        url.query_pairs_mut().append_pair("ewp-check", &format!("{seed}{n}"));
+        url
+    };
+    // The first visit that skips the cache can be much slower than the rest, so it's kept apart.
+    let mut last_bad = match visit(client, skip(0), PAUSE).await {
+        Ok(done) => {
+            v.first_build = Some(sample(&done));
+            None
+        }
+        Err(bad) => Some(bad),
+    };
+    for round in 0..5 {
+        if matches!(last_bad, Some(Visit::Blocked(_)))
+            || round >= 3 && began.elapsed() > TIMING_TIME
+            || began.elapsed() > TIMING_TIME * 4
+        {
             break;
         }
-        let mut skip = page.clone();
-        skip.query_pairs_mut().append_pair("ewp-check", &format!("{seed}{round}"));
-        for (url, normal) in [(start.clone(), true), (skip, false)] {
-            tokio::time::sleep(PAUSE).await;
-            let done = match client.follow(url, &[], PAGE_LIMIT).await {
-                Ok(d) => d,
-                Err(e) => {
-                    last_bad = Some(Visit::Failed(e.to_string()));
-                    continue;
-                }
-            };
-            if done.response.status != 200 {
-                last_bad = problem_with(&done.response, "");
-                continue;
+        for (url, kind) in [(start.clone(), &mut v.normal), (skip(round + 1), &mut v.uncached)] {
+            match visit(client, url, PAUSE).await {
+                Ok(done) => kind.add(&done),
+                Err(bad) => last_bad = Some(bad),
             }
-            let kind = if normal { &mut v.normal } else { &mut v.uncached };
-            kind.timing.samples.push(sample(&done));
-            kind.labels.push(cache::labels(&done.response));
-            kind.notes.push(cache::note(&done.response));
         }
-        if matches!(last_bad, Some(Visit::Blocked(_))) {
+    }
+    // Close to a limit, five visits can land on either side of it. A few more settle it.
+    let fast = !cause::is_slow(&v.normal.timing);
+    for extra in 0..MORE_VISITS {
+        let blocked = matches!(last_bad, Some(Visit::Blocked(_)));
+        if blocked || !fast || began.elapsed() > TIMING_TIME * 2 || !cause::near_a_limit(&v.uncached.timing) {
             break;
+        }
+        match visit(client, skip(extra + 6), PAUSE * 3).await {
+            Ok(done) => v.uncached.add(&done),
+            Err(bad) => last_bad = Some(bad),
         }
     }
     if v.normal.timing.samples.len() < 3 {
         return Err(last_bad.unwrap_or(Visit::Failed("The page didn't answer often enough to time it.".into())));
     }
     Ok(v)
+}
+
+async fn visit(client: &Client, url: Url, pause: Duration) -> Result<Followed, Visit> {
+    tokio::time::sleep(pause).await;
+    let done = client.follow(url, &[], PAGE_LIMIT).await.map_err(|e| Visit::Failed(e.to_string()))?;
+    if done.response.status != 200 {
+        let code = done.response.status;
+        return Err(problem_with(&done.response, "")
+            .unwrap_or(Visit::Failed(format!("The page answered with error code {code}."))));
+    }
+    Ok(done)
 }
 
 fn sample(f: &Followed) -> Sample {
@@ -189,6 +220,9 @@ fn put_timing(f: &mut FactSet, v: Visits, first: &Response) {
         let (fastest_skip, _) = uncached.range(Sample::page_ms);
         seen.faster = skip > normal * 2.0 && skip - normal > 150.0 && slowest_normal < fastest_skip;
         f.put(&TIMING_UNCACHED, uncached, source);
+        if let Some(first) = v.first_build {
+            f.put(&FIRST_BUILD, first, source);
+        }
     } else {
         f.miss(&TIMING_UNCACHED, "The site didn't answer visits that skip its cache.");
     }
