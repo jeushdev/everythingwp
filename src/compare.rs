@@ -1,7 +1,7 @@
 //! Before and after. Speed varies between runs, so small differences are never called a change.
 
 use crate::audit::Audit;
-use crate::checks::{CheckResult, Status};
+use crate::checks::{self, CheckResult, Status};
 use crate::facts::*;
 use crate::text::{count, seconds_long};
 use serde::Serialize;
@@ -253,7 +253,11 @@ fn amount(id: &str, f: &FactSet) -> Option<f64> {
     match id {
         "images" => files(|x| x.kind == FileKind::Image && x.bytes > 300 * 1024),
         "compression" => files(|x| x.own && x.could_save.is_some()),
-        "browser-cache" => files(|x| x.own && x.kind != FileKind::Page && x.keep_seconds.unwrap_or(0) < 30 * 86_400),
+        // Going from no time at all to a short one is a step forward.
+        "browser-cache" => f.get(&FILES).map(|v| {
+            let (unkept, short) = checks::poorly_kept(&v);
+            (2 * unkept.len() + short.len()) as f64
+        }),
         "page-size" => f.get(&PAGE_BYTES).map(|b| b as f64),
         "blocking-files" => Some((f.get(&BLOCKING_SCRIPTS)? + f.get(&BLOCKING_STYLES)?) as f64),
         "redirects" => f.get(&REDIRECTS).map(|n| n as f64),

@@ -128,7 +128,9 @@ pub fn diagnose(facts: &Facts, results: &[CheckResult], today: Date) -> Diagnosi
         })
         .filter_map(|r| r.fix.as_ref())
         .collect();
-    rest.sort_by_key(|f| (f.group, f.title == "Make the page lighter"));
+    // The fixes above it may already make the page lighter, and a longer time for files that
+    // browsers already keep helps the least.
+    rest.sort_by_key(|f| (f.group, f.title == checks::KEEP_LONGER, f.title == "Make the page lighter"));
     rest.into_iter().for_each(&mut push);
     let more = fixes.len().saturating_sub(MOST_FIXES);
     fixes.truncate(MOST_FIXES);
@@ -988,6 +990,26 @@ mod tests {
         let d = one(page(HOME, 80.0, 1600.0, vec![]));
         assert_eq!((d.kind, d.sure), (Kind::SlowUncached, Some(Sure::Possible)));
         assert!(!d.summary.contains("stored copy") && d.summary.contains("only evidence"));
+    }
+
+    #[test]
+    fn a_week_of_browser_cache_ranks_below_large_images() {
+        let titles = |keep: Option<u64>| {
+            let photo = PageFile {
+                name: "a.jpg".into(),
+                kind: FileKind::Image,
+                bytes: 1 << 20,
+                own: true,
+                keep_seconds: keep,
+                could_save: None,
+            };
+            let mut p = page(HOME, 80.0, 90.0, vec![]);
+            p.facts.put(&FILES, vec![photo], A);
+            p.facts.put(&PAGE_BYTES, 1 << 20, A);
+            one(p).fixes.into_iter().map(|f| f.title).collect::<Vec<_>>()
+        };
+        assert_eq!(titles(Some(7 * 86_400)), ["Shrink one large image", checks::KEEP_LONGER]);
+        assert_eq!(titles(None), ["Let browsers keep images, styles and scripts", "Shrink one large image"]);
     }
 
     #[test]

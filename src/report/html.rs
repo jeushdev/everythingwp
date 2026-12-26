@@ -6,7 +6,7 @@ use crate::cause::Kind;
 use crate::checks::{Area, CheckResult, Status};
 use crate::config::{self, Brand};
 use crate::facts::*;
-use crate::text::{bytes, clean, count, seconds, seconds_long};
+use crate::text::{bytes, clean, count, duration, seconds, seconds_long};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 const STYLE: &str = include_str!("style.css");
@@ -305,9 +305,7 @@ fn keep(s: Option<u64>) -> String {
     match s {
         None => "Not said".into(),
         Some(0) => "No".into(),
-        Some(s) if s < 3600 => count((s / 60).max(1) as usize, "minute", "minutes"),
-        Some(s) if s < 86_400 => count((s / 3600) as usize, "hour", "hours"),
-        Some(s) => count((s / 86_400) as usize, "day", "days"),
+        Some(s) => duration(s),
     }
 }
 

@@ -1,7 +1,7 @@
 //! Checks read facts and give a result. They never touch the network.
 
 use crate::facts::*;
-use crate::text::{bytes, count, seconds, version_parts};
+use crate::text::{bytes, count, duration, seconds, version_parts};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
@@ -240,6 +240,7 @@ const CHECKS: [About; 24] = [
 pub const TOTAL: usize = CHECKS.len();
 const LARGE_IMAGE: u64 = 300 * 1024;
 const MB: u64 = 1024 * 1024;
+const DAY: u64 = 86_400;
 
 fn about(id: &str) -> &'static About {
     CHECKS.iter().find(|c| c.id == id).expect("known check")
@@ -402,26 +403,58 @@ fn compression(f: &FactSet) -> Option<Out> {
     )
 }
 
+pub const KEEP_LONGER: &str = "Let browsers keep files for longer";
+
+/// The site's own files that browsers aren't told to keep, and those kept for under 30 days.
+pub fn poorly_kept(files: &[PageFile]) -> (Vec<&PageFile>, Vec<&PageFile>) {
+    files
+        .iter()
+        .filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other))
+        .filter(|x| x.keep_seconds.unwrap_or(0) < 30 * DAY)
+        .partition(|x| x.keep_seconds.unwrap_or(0) == 0)
+}
+
 fn browser_cache(f: &FactSet) -> Option<Out> {
-    const DAY: u64 = 86_400;
     let files: Vec<PageFile> = f.get(&FILES)?;
     let own: Vec<&PageFile> =
         files.iter().filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other)).collect();
     if own.is_empty() {
         return Some(Out::new(Status::Good, "The page names no files of its own").from(f, &FILES));
     }
-    let short = own.iter().filter(|x| x.keep_seconds.unwrap_or(0) < 30 * DAY).count();
+    let (unkept, short) = poorly_kept(&files);
+    let longest = short.iter().filter_map(|x| x.keep_seconds).max().map(duration).unwrap_or_default();
+    let same = short.iter().all(|x| x.keep_seconds == short[0].keep_seconds);
+    let kept = if same { format!("only {longest}") } else { format!("{longest} or less") };
     // Hosts write a year as 365 days, 360 days or 12 months of 30 days.
     let under_year = own.iter().filter(|x| x.keep_seconds.unwrap_or(0) < 360 * DAY).count();
-    let out = if short > 0 {
-        Out::new(Status::Problem, format!("Missing or under 30 days on {} of {}", short, count(own.len(), "file", "files"))).fix(fix(
+    let how = "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to its files, so visitors still get new ones after an update.";
+    let all = count(own.len(), "file", "files");
+    let out = if !unkept.is_empty() {
+        let mut value = format!("Not set on {} of {all}", unkept.len());
+        let mut why = format!(
+            "{} must be downloaded or checked again on later visits, because the site doesn't tell browsers to keep them.",
+            capital(&count(unkept.len(), "file", "files"))
+        );
+        if !short.is_empty() {
+            value.push_str(&format!(", and {kept} on {}", short.len()));
+            why.push_str(&format!(" Browsers keep {} more for {kept}.", short.len()));
+        }
+        Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Let browsers keep images, styles and scripts",
+            why,
+            how,
+            "Under an hour",
+        ))
+    } else if !short.is_empty() {
+        Out::new(Status::Problem, format!("On, but {kept} on {} of {all}", short.len())).fix(fix(
+            Group::WorthFixing,
+            KEEP_LONGER,
             format!(
-                "{} must be downloaded or checked again on later visits, because the site doesn't tell browsers to keep them.",
-                capital(&count(short, "file", "files"))
+                "Browsers keep {} for {kept}. People who come back later than that must download or check them again.",
+                count(short.len(), "file", "files")
             ),
-            "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to its files, so visitors still get new ones after an update.",
+            how,
             "Under an hour",
         ))
     } else if under_year > 0 {
@@ -1189,6 +1222,37 @@ mod tests {
         assert_eq!(r.len(), TOTAL);
         assert!(r.iter().all(|r| r.status == Status::NotChecked && r.fix.is_none()));
         assert_eq!(tally(&r), Tally { total: 24, ..Default::default() });
+    }
+
+    #[test]
+    fn files_kept_briefly_are_not_called_unkept() {
+        let judge = |times: &[Option<u64>]| {
+            let file = |t: &Option<u64>| PageFile {
+                name: "a.css".into(),
+                kind: FileKind::Style,
+                bytes: 10,
+                own: true,
+                keep_seconds: *t,
+                could_save: None,
+            };
+            let mut f = FactSet::default();
+            f.put(&FILES, times.iter().map(file).collect(), Source::Address);
+            let out = browser_cache(&f).unwrap();
+            (out.status, out.value, out.fix.map(|x| (x.title, x.why)))
+        };
+        let week = Some(7 * DAY);
+        let (status, value, fix) = judge(&[week, week]);
+        let (title, why) = fix.unwrap();
+        assert_eq!((status, value.as_str()), (Status::Problem, "On, but only 7 days on 2 of 2 files"));
+        assert_eq!(title, KEEP_LONGER);
+        assert!(why.contains("only 7 days") && !why.contains("doesn't tell"));
+
+        let (_, value, fix) = judge(&[None, Some(0), week, Some(DAY)]);
+        let why = fix.unwrap().1;
+        assert_eq!(value, "Not set on 2 of 4 files, and 7 days or less on 2");
+        assert!(why.starts_with("2 files") && why.ends_with("keep 2 more for 7 days or less."));
+
+        assert_eq!(judge(&[Some(365 * DAY)]).0, Status::Good);
     }
 
     #[test]

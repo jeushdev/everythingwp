@@ -77,6 +77,15 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// A length of time in its largest whole unit, such as "7 days".
+pub fn duration(seconds: u64) -> String {
+    match seconds {
+        s if s < 3600 => count((s / 60).max(1) as usize, "minute", "minutes"),
+        s if s < 86_400 => count((s / 3600) as usize, "hour", "hours"),
+        s => count((s / 86_400) as usize, "day", "days"),
+    }
+}
+
 /// Reads a file the person named, up to a size. Never waits on a device that has no end.
 pub fn read_file(path: &std::path::Path, most: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
