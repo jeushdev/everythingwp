@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/jeushdev/everythingwp"
 keywords = ["wordpress", "performance", "audit", "site-health", "cli"]
 categories = ["command-line-utilities"]
-exclude = ["practice/", ".github/", "docs/sample-report.html", "docs/sample-report.png", "docs/releasing.md"]
+exclude = ["practice/", ".github/", "docs/sample-report.html", "docs/sample-report.png", "docs/sample-comparison.png", "docs/releasing.md"]
 
 [dependencies]
 base64 = "0.22"

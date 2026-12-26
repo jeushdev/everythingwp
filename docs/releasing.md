@@ -13,6 +13,8 @@ publishes it.
 5. Practise. Push a tag that ends in `-rc.1`, as in step 3 below, and try the draft's Windows
    file on a real computer. Delete the draft and the tag afterwards. Don't practise on
    crates.io, because a version there can never be replaced.
+6. Delete the "Not released yet" note near the top of `README.md`, and say in *Questions* which
+   kinds of real sites it has been tried on. Don't name clients.
 
 ## Each time
 
