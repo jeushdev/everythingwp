@@ -46,6 +46,8 @@ def main():
                 subprocess.run([*wp, f"--path={site}", "db", "optimize", "--quiet"], check=True, capture_output=True)
                 real = json.load(urllib.request.urlopen(f"{base}/?practice_truth=1", timeout=60))
                 subprocess.run(["node", SAVER, base, tmp], check=True, capture_output=True)
+                # The script runs WP-CLI as the site's own user, who has to reach it.
+                os.chmod(tmp, 0o755)
                 shim = Path(tmp, "bin/wp")
                 shim.parent.mkdir()
                 shim.write_text(f'#!/bin/sh\nexec php "{LAB}/wp-cli.phar" --allow-root "$@"\n')

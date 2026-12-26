@@ -616,7 +616,7 @@ fn blocking(f: &FactSet) -> Option<Out> {
         Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Stop scripts and styles from holding the page up",
-            format!("{} must arrive before anything can appear on screen.", capital(&count(scripts + styles, "file", "files"))),
+            format!("{} must arrive before anything can appear on screen. We didn't measure how much time this would save.", capital(&count(scripts + styles, "file", "files"))),
             "Caching plugins such as WP Rocket, LiteSpeed Cache or Autoptimize can delay scripts and join styles. Turn on one setting at a time and check menus, forms and sliders after each.",
             "One to three hours",
         ))
