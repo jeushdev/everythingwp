@@ -26,7 +26,8 @@ is_in() { [[ " $2 " == *" $1 "* ]]; }
 
 start() {
   mkdir -p /run/php /run/mysqld && chown mysql:mysql /run/mysqld
-  pgrep -x mariadbd >/dev/null || { (setsid mariadbd --user=mysql >"$LAB/mariadb.log" 2>&1 &); for _ in $(seq 50); do mysqladmin ping >/dev/null 2>&1 && break; sleep .2; done; }
+  pgrep -x mariadbd >/dev/null || { (setsid mariadbd --user=mysql >"$LAB/mariadb.log" 2>&1 &); for _ in $(seq 100); do mysqladmin ping >/dev/null 2>&1 && break; sleep .2; done; }
+  mysqladmin ping >/dev/null 2>&1 || { say "The database didn't start:"; tail -n 20 "$LAB/mariadb.log" >&2; exit 1; }
   pgrep -f "php-fpm: master.*$LAB" >/dev/null || "$(compgen -c php-fpm | sort -V | tail -1)" -y "$LAB/fpm.conf" -c "$LAB/php.ini" -D
   if pgrep -f "nginx: master.*$LAB" >/dev/null; then nginx -c "$LAB/nginx.conf" -s reload; else nginx -c "$LAB/nginx.conf"; fi
 }
