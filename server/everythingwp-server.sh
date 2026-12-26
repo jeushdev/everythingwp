@@ -111,7 +111,7 @@ say wp_version "$(sed -n "s/^\$wp_version *= *'\([0-9][0-9A-Za-z.-]*\)'.*/\1/p" 
 # Runs as the site's own user. Only reads: every database command below is a SELECT.
 part=$(
 	cat <<'PART'
-ask() { wp --path="$EWP_FOLDER" --skip-plugins --skip-themes --skip-packages "$@" 2>/dev/null </dev/null; }
+ask() { "$EWP_TOOL" --path="$EWP_FOLDER" --skip-plugins --skip-themes --skip-packages "$@" 2>/dev/null </dev/null; }
 sql() { ask db query "$1" --skip-column-names --batch; }
 prefix=$(ask config get table_prefix)
 case $prefix in "" | *[!A-Za-z0-9_]*) echo note=no-database; exit 0 ;; esac
@@ -160,8 +160,10 @@ printf '["%s","%s","%s","%s"]' "$(encoded active_plugins)" "$(encoded _site_tran
 PART
 )
 EWP_FOLDER=$folder
-export EWP_FOLDER
-if ! command -v wp >/dev/null 2>&1; then
+# Another user may look for programs in fewer places, so name the full path.
+EWP_TOOL=$(command -v wp 2>/dev/null)
+export EWP_FOLDER EWP_TOOL
+if [ -z "$EWP_TOOL" ]; then
 	note no-wp-cli
 elif [ "$(id -u)" != 0 ]; then
 	sh -c "$part"
