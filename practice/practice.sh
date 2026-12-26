@@ -15,7 +15,7 @@ set -euo pipefail
 
 LAB="${EWP_LAB:-/opt/everythingwp-practice}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PHP_FAULTS="slow_php head_scripts big_images lazy_main_image autoload debug late_cron low_memory old_plugins inactive_plugins hostile_text open_signup many_requests design"
+PHP_FAULTS="slow_php head_scripts big_images phone_images lazy_main_image autoload debug late_cron low_memory old_plugins inactive_plugins hostile_text open_signup many_requests design"
 NGINX_FAULTS="no_page_cache no_compression no_browser_cache redirects firewall slow_static"
 
 say() { printf '%s\n' "$*" >&2; }

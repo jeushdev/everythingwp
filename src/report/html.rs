@@ -1,9 +1,10 @@
 //! The report: one HTML file that works offline, prints well and runs no scripts.
 
-use super::{not_checked, status_word, tally_sentence};
+use super::{not_checked, short_tally, status_word, tally_sentence};
 use crate::audit::Audit;
 use crate::cause::{Kind, SERVER_LIMIT, WAIT_LIMIT, against};
 use crate::checks::{Area, CheckResult, Status};
+use crate::collect::images;
 use crate::config::{self, Brand};
 use crate::facts::*;
 use crate::text::{bytes, clean, count, duration, seconds, seconds_long};
@@ -77,6 +78,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
             h1 { (d.headline) }
             p.lead { (d.summary) }
             @if many { p { "This is about the page “" (a.page_label(d.page)) "”, the slowest or most affected of the " (a.facts.pages.len()) " we tested." } }
+            @if !matches!(d.kind, Kind::Blocked | Kind::Failed) { p { (short_tally(a)) } }
             @if let Some(s) = d.sure { p.note { "How sure we are: " (s.label().to_lowercase()) "." } }
         }
         main {
@@ -103,6 +105,9 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
                 h2 { "All results" }
                 p { (tally_sentence(a)) }
                 (results(a, version))
+                @if a.facts.pages.iter().any(|p| p.facts.get(&FILES).is_some()) {
+                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view." }
+                }
                 (compared(a))
             }
             @if version == Version::Technical { (technical(a)) }
@@ -147,12 +152,12 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
             (bar("Good", 800.0, true))
             p.note {
                 "Middle value of " (t.samples.len()) " requests from " (a.from) ". Normal visits "
-                @if seconds(low) == seconds(high) { "all took about " (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
+                @if seconds(low) == seconds(high) { "all took " @if low >= 100.0 { "about " } (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
                 ". Connecting took " (seconds_long(connect))
                 " and the server’s own answer took " (seconds_long(t.middle(|s| s.server_ms))) "; 0.6 seconds or less is good for that part."
                 @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) ", the middle of " (u.samples.len()) "." }
                 @if let Some(first) = page.facts.get(&FIRST_BUILD).filter(|_| skipped.is_some()) {
-                    " The very first of those visits took " (seconds_long(first.page_ms())) " and isn’t counted."
+                    " On the very first of those visits it took " (seconds_long(first.server_ms)) ", which isn’t counted."
                 }
                 @if a.proxied { " The visits went through a proxy, so connection times are not reliable." }
             }

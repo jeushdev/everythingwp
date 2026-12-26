@@ -18,6 +18,19 @@ const FILES_BYTES: u64 = 80 << 20;
 /// More rounds of visits only when they fit in this time.
 const TIMING_TIME: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(300);
+/// What a phone's browser says when it asks for an image. Many sites send phones and modern
+/// browsers a smaller file under the same name. Our own name stays in it.
+const PHONE: &[(&str, &str)] = &[
+    ("accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"),
+    (
+        "user-agent",
+        concat!(
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36 everythingwp/",
+            env!("CARGO_PKG_VERSION")
+        ),
+    ),
+    ("sec-ch-ua-mobile", "?1"),
+];
 /// Extra visits when the time without a cache is close to a limit.
 const MORE_VISITS: usize = 6;
 
@@ -260,13 +273,17 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let total = std::sync::atomic::AtomicU64::new(0);
     let total = &total;
 
+    let plain = vec![("accept", "*/*".to_string())];
+    let as_phone: Vec<(&str, String)> = PHONE.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
+    let (plain, as_phone) = (&plain, &as_phone);
+
     let results: Vec<(usize, Option<Response>)> = futures_util::stream::iter(parts.files.iter().enumerate())
         .map(|(i, file)| async move {
             if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
                 return (i, None);
             }
-            let referer = [("accept", "*/*".to_string())];
-            let got = client.follow(file.url.clone(), &referer, FILE_LIMIT).await.ok();
+            let headers = if file.kind == FileKind::Image { &as_phone } else { &plain };
+            let got = client.follow(file.url.clone(), headers, FILE_LIMIT).await.ok();
             let got = got.map(|g| g.response).filter(|r| r.status == 200);
             if let Some(r) = &got {
                 total.fetch_add(r.sent_bytes, std::sync::atomic::Ordering::Relaxed);
@@ -298,7 +315,8 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
             continue;
         };
         let own = owner(&named.url) == page_owner;
-        let file = describe(r, named.kind, own, text::file_name(named.url.path()));
+        let mut file = describe(r, named.kind, own, text::file_name(named.url.path()));
+        file.unsure = named.unsure;
         sizes.insert(&named.url, file.bytes);
         let plain_file = matches!(named.kind, FileKind::Style | FileKind::Script);
         if plain_file && own && file.bytes < 60_000 && cache::cdn(r).is_none() && small.is_none_or(|s| file.bytes < s.1)
@@ -319,8 +337,6 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
         i.width.is_none_or(|w| w >= 300) && sizes.get(&i.url).is_some_and(|b| *b >= 20_000 || i.width.is_some())
     });
     f.put(&MAIN_IMAGE_LATE, main.is_some_and(|i| i.late), source);
-    let mut large = parts.images.iter().filter(|i| sizes.get(&i.url).is_some_and(|b| *b > LARGE_IMAGE)).peekable();
-    f.put(&SMALLER_IMAGES, large.peek().is_some() && large.all(|i| i.smaller), source);
 
     if let Some((url, _)) = small {
         let mut times = vec![];
@@ -353,7 +369,7 @@ fn describe(r: &Response, kind: FileKind, own: bool, name: String) -> PageFile {
             could_save = Some(saved);
         }
     }
-    PageFile { name, kind, bytes: r.sent_bytes, own, keep_seconds: keep_seconds(r), could_save }
+    PageFile { name, kind, bytes: r.sent_bytes, own, keep_seconds: keep_seconds(r), could_save, unsure: false }
 }
 
 fn gzip_size(data: &[u8]) -> u64 {

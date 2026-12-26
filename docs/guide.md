@@ -222,6 +222,9 @@ switched them off. Use the dashboard way.
 
 - Whether an image is larger than its place on the screen, and files that scripts load later.
   Google's test shows both.
+- What a computer downloads. Images are chosen as a phone would choose them (412 pixels wide,
+  2.625x screen), from the sizes and formats the site offers. If the page leaves the size to its
+  styles, the report says it can't tell instead of calling an image large.
 - Speed for visitors somewhere else in the world.
 - Why a plugin is slow inside. It can say that building the page is slow and list the usual
   reasons, but not which plugin.

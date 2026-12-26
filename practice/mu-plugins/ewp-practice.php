@@ -78,12 +78,30 @@ add_filter( 'option_cron', function ( $cron ) {
 	return $cron;
 } );
 
+// Large photos that phones don't download: they get another size, a smaller format under the
+// same name, or nothing because the photo is hidden there.
+add_action( 'init', function () {
+	if ( isset( $_GET['practice_photo'] ) ) {
+		$phone = str_contains( $_SERVER['HTTP_ACCEPT'] ?? '', 'image/webp' ) && str_contains( $_SERVER['HTTP_USER_AGENT'] ?? '', 'Mobile' );
+		header( 'Content-Type: image/jpeg' );
+		header( 'Cache-Control: max-age=31536000' );
+		readfile( WP_CONTENT_DIR . '/uploads/practice/' . ( $phone ? 'small' : 'large' ) . '-2.jpg' );
+		exit;
+	}
+} );
+
 // Photos on the home page.
 add_action( 'wp_body_open', function () {
 	if ( ! is_front_page() ) {
 		return;
 	}
 	$dir  = content_url( 'uploads/practice' );
+	if ( ewp_practice_has( 'phone_images' ) ) {
+		echo '<img alt="Bread" width="1200" height="800" src="' . esc_url( "$dir/large-1.jpg" ) . '" srcset="' . esc_attr( "$dir/large-1.jpg 1800w, $dir/small-1.jpg 1100w" ) . '" sizes="(max-width: 1200px) 100vw, 1200px">';
+		echo '<img alt="Photo 2" loading="lazy" src="' . esc_url( home_url( '/?practice_photo=2' ) ) . '">';
+		echo '<div class="elementor-hidden-mobile"><img alt="Photo 3" loading="lazy" src="' . esc_url( "$dir/large-3.jpg" ) . '"></div>';
+		return;
+	}
 	$big  = ewp_practice_has( 'big_images' );
 	$lazy = ewp_practice_has( 'lazy_main_image' ) ? ' loading="lazy"' : ' fetchpriority="high"';
 	$size = $big ? 'large' : 'small';

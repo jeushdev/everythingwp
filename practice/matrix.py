@@ -22,6 +22,8 @@ PAGE = {
     "no_browser_cache": ({"browser-cache"}, "no_speed_problem", False, "/"),
     "redirects": ({"redirects"}, "no_speed_problem", False, "/start"),
     "big_images": ({"images"}, "large_files", False, "/"),
+    # Large files that a phone never downloads, so nothing may be reported.
+    "phone_images": (set(), "no_speed_problem", False, "/"),
     "lazy_main_image": ({"images"}, "no_speed_problem", False, "/"),
     "head_scripts": ({"blocking-files"}, "no_speed_problem", False, "/"),
     "firewall": (set(), "blocked", False, "/"),

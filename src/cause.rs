@@ -710,16 +710,16 @@ fn page_itself(f: &FactSet, own: f64, name: &str) -> Verdict {
         return v;
     }
     let (large, size) = checks::large_images(f).unwrap_or((0, 0));
-    let total = f.get(&PAGE_BYTES).unwrap_or(0);
+    let total = checks::certain_bytes(f).unwrap_or(0);
     if total > 5000 * 1024 || (large > 0 && total > 1600 * 1024) {
         let what = match large {
             0 => format!("The page and its files add up to {}", bytes(total)),
-            1 => format!("One large image takes {}", bytes(size)),
-            n => format!("{} large images add up to {}", capital(&number_word(n)), bytes(size)),
+            1 => format!("One large image takes {} on a phone", bytes(size)),
+            n => format!("{} large images add up to {} on a phone", capital(&number_word(n)), bytes(size)),
         };
         return plain(
             Kind::LargeFiles,
-            "The server is fast, but the page carries large files",
+            "Visitors get a fast first response, but the page carries large files",
             format!(
                 "{fast} {what}, which is worth fixing for people on slow connections. File size alone doesn't prove the page feels slow, so we don't call it the cause."
             ),
@@ -1013,6 +1013,7 @@ mod tests {
             own: true,
             keep_seconds: Some(31_536_000),
             could_save: None,
+            unsure: false,
         };
         p.facts.put(&FILES, vec![photo], A);
         p.facts.put(&PAGE_BYTES, 6 << 20, A);
@@ -1173,6 +1174,7 @@ mod tests {
                 own: true,
                 keep_seconds: keep,
                 could_save: None,
+                unsure: false,
             };
             let mut p = page(HOME, 80.0, 90.0, vec![]);
             p.facts.put(&FILES, vec![photo], A);
@@ -1192,6 +1194,7 @@ mod tests {
             own: true,
             keep_seconds: Some(31_536_000),
             could_save: None,
+            unsure: false,
         };
         let mut p = page(HOME, 80.0, 90.0, vec![]);
         p.facts.put(&FILES, vec![photo(6 << 20)], A);

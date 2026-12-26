@@ -70,7 +70,6 @@ keys! {
     PAGE_BYTES: u64 = "page.bytes", "Total size of the page and the files it names";
     PLAIN_TEXT_FILES: u64 = "page.uncompressed_files", "Text files sent without compression";
     MAIN_IMAGE_LATE: bool = "page.main_image_late", "The first large image is set to load late";
-    SMALLER_IMAGES: bool = "page.smaller_images", "Every large image also offers other sizes for small screens";
     BLOCKING_SCRIPTS: u64 = "page.blocking_scripts", "Scripts in the head without defer or async";
     BLOCKING_STYLES: u64 = "page.blocking_styles", "Style files for every device";
     SMALL_FILE_MS: f64 = "page.small_file_ms", "The server's own answer for one small file, in milliseconds";
@@ -258,6 +257,9 @@ pub struct PageFile {
     pub keep_seconds: Option<u64>,
     /// Bytes that compression would save, for text files sent without it.
     pub could_save: Option<u64>,
+    /// An image whose size on a phone couldn't be worked out. It may really be smaller.
+    #[serde(default)]
+    pub unsure: bool,
 }
 
 /// A plugin or theme. The name comes from the site, so treat it as untrusted.

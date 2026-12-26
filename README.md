@@ -143,8 +143,8 @@ listed is enough.
 | Page cache | Visitors get a stored copy | Address |
 | Compression | Text files are sent compressed | Address |
 | Browser caching | A year or longer for files that never change | Address |
-| Size of files named in the page | 1,600 KiB is the target, flagged above 5,000 KiB | Address |
-| Images | No image over 300 KB\*, and the main image isn't set to load late | Address |
+| Size of files named in the page | On a phone, 1,600 KiB is the target, flagged above 5,000 KiB | Address |
+| Images | No image over 300 KB\* on a phone, and the main image isn't set to load late | Address |
 | Scripts and styles | No scripts that hold up the page, and at most 5 style files\* | Address |
 | Redirects | Fewer than two, and none that makes the wait too long\* | Address |
 | Google speed score | 90 or more | Google key |

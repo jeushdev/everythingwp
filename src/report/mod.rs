@@ -61,6 +61,19 @@ pub fn status_word(s: Status) -> &'static str {
     }
 }
 
+/// How much of the site was looked at, said near the top of a report.
+pub fn short_tally(a: &Audit) -> String {
+    let t = a.tally;
+    let missed = t.total.saturating_sub(t.ran);
+    match missed {
+        0 => format!("All {} checks ran.", t.total),
+        n => format!(
+            "This is based on {} of our {} checks. The other {n} need more access to the site, and are listed under “What we didn’t check”.",
+            t.ran, t.total
+        ),
+    }
+}
+
 pub fn tally_sentence(a: &Audit) -> String {
     let t = a.tally;
     let is = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });

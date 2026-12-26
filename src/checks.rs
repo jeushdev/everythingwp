@@ -1,5 +1,6 @@
 //! Checks read facts and give a result. They never touch the network.
 
+use crate::collect::images;
 use crate::facts::*;
 use crate::text::{bytes, count, duration, seconds, version_parts};
 use jiff::civil::Date;
@@ -316,7 +317,7 @@ fn page_checks(page: &PageFacts, site: &FactSet, i: usize, all: &mut Vec<CheckRe
     add("compression", compression(f));
     add("browser-cache", browser_cache(f));
     add("page-size", page_size(f));
-    add("images", images(f));
+    add("images", image_files(f));
     add("blocking-files", blocking(f));
     add("redirects", redirects(f));
     add("google-score", google(f));
@@ -470,7 +471,8 @@ fn browser_cache(f: &FactSet) -> Option<Out> {
 fn page_size(f: &FactSet) -> Option<Out> {
     let total = f.get(&PAGE_BYTES)?;
     let skipped = f.get(&FILES_SKIPPED).unwrap_or(0) as usize;
-    let mut value = bytes(total);
+    let certain = certain_bytes(f)?;
+    let mut value = if certain < total { format!("Up to {}", bytes(total)) } else { bytes(total) };
     if skipped > 0 {
         value.push_str(&format!(", without {} we couldn't measure", count(skipped, "file", "files")));
     }
@@ -486,42 +488,68 @@ fn page_size(f: &FactSet) -> Option<Out> {
             "View the page's source. Look for the same block repeated many times, very long lists, or images pasted into the page as text.",
             "One to two hours",
         ))
-    } else if total > 5000 * 1024 {
+    } else if certain > 5000 * 1024 {
         Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Make the page lighter",
             format!(
                 "The page and the files it names add up to {}. People on slow connections feel this the most.",
-                bytes(total)
+                bytes(certain)
             ),
             "Start with the largest images, then remove plugins, fonts and embeds the page doesn't need.",
             "Two to four hours",
         ))
     } else if total > 1600 * 1024 {
-        Out::new(Status::Info, format!("{value}, target 1.6 MB"))
+        let why = if certain < total { ". The page doesn't say how large some images are on a phone" } else { "" };
+        Out::new(Status::Info, format!("{value}, target 1.6 MB{why}"))
     } else if skipped > 0 {
         Out::new(Status::Info, value)
     } else {
         Out::new(Status::Good, value)
     };
     Some(
-        out.note("Files that scripts load later aren't included. Google's speed test counts those.")
-            .from(f, &PAGE_BYTES),
+        out.note(format!(
+            "Images are the ones {} would download, including those further down the page. Files that scripts and styles load later aren't included. Google's speed test counts those.",
+            images::SCREEN
+        ))
+        .from(f, &PAGE_BYTES),
     )
 }
 
+/// How many large images a phone downloads for sure, and their size together.
 pub fn large_images(f: &FactSet) -> Option<(usize, u64)> {
-    let files: Vec<PageFile> = f.get(&FILES)?;
-    let large: Vec<u64> =
-        files.iter().filter(|x| x.kind == FileKind::Image && x.bytes > LARGE_IMAGE).map(|x| x.bytes).collect();
-    Some((large.len(), large.iter().sum()))
+    Some(count_large(&f.get(&FILES)?, false))
 }
 
-fn images(f: &FactSet) -> Option<Out> {
+fn count_large(files: &[PageFile], unsure: bool) -> (usize, u64) {
+    let large: Vec<u64> = files
+        .iter()
+        .filter(|x| x.kind == FileKind::Image && x.unsure == unsure && x.bytes > LARGE_IMAGE)
+        .map(|x| x.bytes)
+        .collect();
+    (large.len(), large.iter().sum())
+}
+
+/// The page's weight without the images whose size on a phone couldn't be worked out.
+pub fn certain_bytes(f: &FactSet) -> Option<u64> {
+    let unsure: u64 = f.get(&FILES).iter().flatten().filter(|x: &&PageFile| x.unsure).map(|x| x.bytes).sum();
+    Some(f.get(&PAGE_BYTES)?.saturating_sub(unsure))
+}
+
+fn image_files(f: &FactSet) -> Option<Out> {
     let (large, size) = large_images(f)?;
+    let (maybe, most) = count_large(&f.get(&FILES)?, true);
     let late = f.get(&MAIN_IMAGE_LATE).unwrap_or(false);
     let late_how = "Turn off lazy loading for the first large image on the page. Caching and image plugins usually have a setting to leave out the first images.";
     let out = match (large, late) {
+        (0, false) if maybe > 0 => Out::new(
+            Status::Info,
+            format!(
+                "Can't tell. {} may be large, up to {}, but the page doesn't say what size a phone needs",
+                capital(&count(maybe, "image", "images")),
+                bytes(most)
+            ),
+        ),
         (0, false) => Out::new(Status::Good, "No large files"),
         (0, true) => Out::new(Status::Problem, "The first large image is set to load late").fix(fix(
             Group::WorthFixing,
@@ -552,22 +580,18 @@ fn images(f: &FactSet) -> Option<Out> {
                 Group::WorthFixing,
                 &title,
                 format!(
-                    "{} {} of the {} we counted. {}",
+                    "{} {} of the {} we counted for a phone. People on slow connections feel this the most.",
                     if n == 1 { "This file is" } else { "These files add up to" },
                     bytes(size),
-                    bytes(total),
-                    if f.get(&SMALLER_IMAGES) == Some(true) {
-                        "The page also offers smaller versions, so phones may download less than this."
-                    } else {
-                        "People on slow connections feel this the most."
-                    }
+                    bytes(total)
                 ),
                 &how,
                 if n > 10 { "Two to four hours" } else { "One to two hours" },
             ))
         }
     };
-    Some(out.from(f, &FILES))
+    let note = format!("Measured for {}, with the image formats it accepts.", images::SCREEN);
+    Some(out.note(note).from(f, &FILES))
 }
 
 pub fn number_word(n: usize) -> String {
@@ -1229,6 +1253,33 @@ mod tests {
     }
 
     #[test]
+    fn an_image_we_cannot_size_is_never_called_large() {
+        let photo = |unsure: bool, bytes: u64| PageFile {
+            name: "a.jpg".into(),
+            kind: FileKind::Image,
+            bytes,
+            own: true,
+            keep_seconds: None,
+            could_save: None,
+            unsure,
+        };
+        let judge = |files: Vec<PageFile>| {
+            let mut f = FactSet::default();
+            f.put(&PAGE_BYTES, files.iter().map(|x| x.bytes).sum(), Source::Address);
+            f.put(&FILES, files, Source::Address);
+            let (i, p) = (image_files(&f).unwrap(), page_size(&f).unwrap());
+            (i.status, i.value, p.status, p.value, p.fix.is_some())
+        };
+        let mb = 1024 * 1024;
+        let (images, said, page, size, fix) = judge(vec![photo(true, 6 * mb)]);
+        assert_eq!((images, page, fix), (Status::Info, Status::Info, false), "{said}");
+        assert!(said.starts_with("Can't tell") && size.starts_with("Up to 6"), "{said}, {size}");
+        let (images, said, page, size, fix) = judge(vec![photo(true, 2 * mb), photo(false, 6 * mb)]);
+        assert_eq!((images, page, fix), (Status::Problem, Status::Problem, true));
+        assert!(said.starts_with("1 large file, 6") && size.starts_with("Up to 8"), "{said}, {size}");
+    }
+
+    #[test]
     fn files_kept_briefly_are_not_called_unkept() {
         let judge = |times: &[Option<u64>]| {
             let file = |t: &Option<u64>| PageFile {
@@ -1238,6 +1289,7 @@ mod tests {
                 own: true,
                 keep_seconds: *t,
                 could_save: None,
+                unsure: false,
             };
             let mut f = FactSet::default();
             f.put(&FILES, times.iter().map(file).collect(), Source::Address);
