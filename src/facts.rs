@@ -257,7 +257,7 @@ pub struct PageFile {
     pub keep_seconds: Option<u64>,
     /// Bytes that compression would save, for text files sent without it.
     pub could_save: Option<u64>,
-    /// An image whose size on a phone couldn't be worked out. It may really be smaller.
+    /// An image that a phone may get smaller than this, or not at all. Only a browser can tell.
     #[serde(default)]
     pub unsure: bool,
 }

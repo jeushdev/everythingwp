@@ -170,7 +170,7 @@ impl Client {
             if left.is_zero() {
                 return Err(failed("The site took too long to answer."));
             }
-            let response = self
+            let mut response = self
                 .send(Request {
                     headers: headers.to_vec(),
                     limits: Limits { time: left, ..limits },
@@ -184,6 +184,10 @@ impl Client {
                     }
                     e => e,
                 })?;
+            // A browser keeps its connection for the next address on the same server.
+            if seen.iter().rev().skip(1).any(|s| s.origin() == url.origin()) {
+                response.connect_ms = 0.0;
+            }
             let next = redirect_target(&response);
             let Some(next) = next else {
                 return Ok(Followed { response, redirects: seen.len() - 1, redirect_ms });

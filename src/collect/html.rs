@@ -13,7 +13,7 @@ pub const MAX_FILES: usize = 200;
 pub struct NamedFile {
     pub url: Url,
     pub kind: FileKind,
-    /// A phone may take a smaller file than this one.
+    /// A phone may take a smaller file than this one, or none at all.
     pub unsure: bool,
 }
 
@@ -28,6 +28,8 @@ pub struct PageParts {
     pub title: String,
     pub private_page: bool,
     pub looks_like_html: bool,
+    /// The page sends its visitors on to another address by itself.
+    pub sends_on: Option<Url>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,22 @@ pub fn read(text: &str, page: &Url) -> PageParts {
             ["woocommerce-cart", "woocommerce-checkout", "woocommerce-account"].iter().any(|c| classes.contains(c));
     }
 
+    // Such as <meta http-equiv="refresh" content="0; url=/home/">.
+    parts.sends_on = doc
+        .select(&select("meta[http-equiv][content]"))
+        .filter(|m| m.attr("http-equiv").is_some_and(|h| h.trim().eq_ignore_ascii_case("refresh")))
+        .filter(|m| !inside_noscript(m))
+        .find_map(|m| {
+            let (wait, rest) = m.attr("content")?.split_once([';', ','])?;
+            let soon = wait.trim().parse::<f64>().is_ok_and(|s| s <= 5.0);
+            let rest = rest.trim();
+            let address = match rest.get(..3) {
+                Some(u) if u.eq_ignore_ascii_case("url") => rest[3..].trim_start().trim_start_matches('='),
+                _ => rest,
+            };
+            link(address.trim().trim_matches(['"', '\''])).filter(|u| soon && u != page)
+        });
+
     let mut found: Vec<NamedFile> = vec![];
     let head = doc.select(&select("head")).next();
     let in_head = |e: &ElementRef| head.is_some_and(|h| e.ancestors().any(|a| a.id() == h.id()));
@@ -75,8 +93,18 @@ pub fn read(text: &str, page: &Url) -> PageParts {
             "script" => {
                 let Some(url) = v.attr("src").and_then(link) else { continue };
                 let kind = v.attr("type").unwrap_or("").to_ascii_lowercase();
-                let runs = kind.is_empty() || kind.contains("javascript") || kind == "module";
-                if !runs {
+                // Plugins that delay a script give it a type of their own, so browsers pass it over.
+                let runs = matches!(
+                    kind.split(';').next().unwrap_or("").trim(),
+                    "" | "module"
+                        | "text/javascript"
+                        | "application/javascript"
+                        | "application/x-javascript"
+                        | "text/ecmascript"
+                        | "application/ecmascript"
+                        | "text/jscript"
+                );
+                if !runs || v.attr("nomodule").is_some() {
                     continue;
                 }
                 let waits = v.attr("async").is_none() && v.attr("defer").is_none() && kind != "module";
@@ -89,30 +117,47 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                 let rel = v.attr("rel").unwrap_or("").to_ascii_lowercase();
                 let rel: Vec<&str> = rel.split_whitespace().collect();
                 let Some(url) = v.attr("href").and_then(link) else { continue };
-                if rel.contains(&"stylesheet") && !rel.contains(&"alternate") {
-                    if v.attr("disabled").is_some() {
+                let media = images::media_matches(v.attr("media").unwrap_or(""));
+                let kind = v.attr("type").unwrap_or("").trim().to_ascii_lowercase();
+                if rel.contains(&"stylesheet") {
+                    if v.attr("disabled").is_some() || !matches!(kind.as_str(), "" | "text/css") {
                         continue;
                     }
-                    let media = v.attr("media").unwrap_or("all").trim().to_ascii_lowercase();
-                    if in_head(&e) && matches!(media.as_str(), "" | "all" | "screen" | "only screen") {
+                    // Styles for other screens are downloaded too, but the page doesn't wait for them.
+                    if in_head(&e) && media == Some(true) && !rel.contains(&"alternate") {
                         parts.blocking_styles.push(url.clone());
                     }
                     found.push(NamedFile { url, kind: FileKind::Style, unsure: false });
                 } else if rel.contains(&"modulepreload") {
                     found.push(NamedFile { url, kind: FileKind::Script, unsure: false });
-                } else if rel.contains(&"preload") && v.attr("as") == Some("font") {
-                    found.push(NamedFile { url, kind: FileKind::Font, unsure: false });
+                } else if rel.contains(&"preload") && media != Some(false) {
+                    let kind = match v.attr("as").unwrap_or("").to_ascii_lowercase().as_str() {
+                        "font" => FileKind::Font,
+                        "style" => FileKind::Style,
+                        "script" => FileKind::Script,
+                        "image" => {
+                            let set = v.attr("imagesrcset");
+                            let Some(choice) = images::choose(v.attr("href"), set, v.attr("imagesizes")) else {
+                                continue;
+                            };
+                            let Some(url) = link(&choice.address) else { continue };
+                            let unsure = choice.unsure || media.is_none();
+                            found.push(NamedFile { url, kind: FileKind::Image, unsure });
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    found.push(NamedFile { url, kind, unsure: false });
                 }
             }
             "img" => {
                 let Some((choice, late)) = chosen_image(&e) else { continue };
-                if late && hidden_on_phones(&e) {
-                    continue;
-                }
                 let Some(url) = link(&choice.address) else { continue };
                 let width = v.attr("width").and_then(|w| w.trim().trim_end_matches("px").parse().ok());
                 parts.images.push(PageImage { url: url.clone(), late, width });
-                found.push(NamedFile { url, kind: FileKind::Image, unsure: choice.unsure });
+                // A late image that the page's styles hide is never downloaded, and only a browser
+                // knows which ones are hidden.
+                found.push(NamedFile { url, kind: FileKind::Image, unsure: choice.unsure || late });
             }
             _ => {
                 if let Some(url) = v.attr("poster").and_then(link) {
@@ -153,7 +198,8 @@ fn chosen_image(e: &ElementRef) -> Option<(images::Choice, bool)> {
             break;
         }
         let kind = source.value().attr("type").unwrap_or("").to_ascii_lowercase();
-        let known = ["", "image/webp", "image/avif", "image/jpeg", "image/png", "image/gif", "image/svg+xml"];
+        let known =
+            ["", "image/webp", "image/avif", "image/jxl", "image/jpeg", "image/png", "image/gif", "image/svg+xml"];
         if source.value().name() != "source" || !known.contains(&kind.as_str()) {
             continue;
         }
@@ -173,13 +219,6 @@ fn chosen_image(e: &ElementRef) -> Option<(images::Choice, bool)> {
     let mut choice = images::choose(swapped.or(real("src")), set(e).as_deref(), sizes(e).as_deref())?;
     choice.unsure |= unsure;
     Some((choice, late))
-}
-
-/// Page builders hide parts of a page with these classes, and a late image in one never loads.
-fn hidden_on_phones(e: &ElementRef) -> bool {
-    std::iter::once(*e)
-        .chain(e.ancestors().filter_map(ElementRef::wrap))
-        .any(|a| a.value().classes().any(images::hides_on_phones))
 }
 
 fn inside_noscript(e: &ElementRef) -> bool {
@@ -208,6 +247,15 @@ mod tests {
     }
 
     #[test]
+    fn a_page_can_send_people_on() {
+        let on = |html: &str| page(html).sends_on.map(|u| u.to_string());
+        assert_eq!(on(r#"<meta http-equiv="refresh" content="0; url='/home/'">"#), Some("https://x.test/home/".into()));
+        assert_eq!(on(r#"<meta http-equiv="Refresh" content="600">"#), None);
+        assert_eq!(on(r#"<meta http-equiv="refresh" content="1;URL=https://x.test/shop/">"#), None, "that's itself");
+        assert_eq!(on(r#"<noscript><meta http-equiv="refresh" content="0; url=/basic/"></noscript>"#), None);
+    }
+
+    #[test]
     fn images_keep_their_order_and_odd_links_are_left_out() {
         let p = page(
             r#"<body class="woocommerce-cart"><img src="data:image/gif;base64,x" data-src="big.jpg" width="900">
@@ -226,18 +274,12 @@ mod tests {
         };
         let set = r#"srcset="/big.jpg 2000w, /mid.jpg 1100w""#;
         assert_eq!(files(&format!("<img src=/big.jpg {set}>")), [("/mid.jpg".into(), false)]);
+        assert_eq!(files("<img src=/a.jpg loading=lazy>"), [("/a.jpg".into(), true)], "it may be hidden");
         assert_eq!(files(&format!("<img src=/big.jpg {set} sizes=auto loading=lazy>")), [("/mid.jpg".into(), true)]);
         assert_eq!(
             files(&format!("<img src=/big.jpg {set} sizes=auto><img src=/mid.jpg>")),
             [("/mid.jpg".into(), false)],
             "a certain use settles it"
-        );
-        let hidden = "<div class='a elementor-hidden-mobile'><p><img src=/big.jpg";
-        assert_eq!(files(&format!("{hidden} loading=lazy></div>")), []);
-        assert_eq!(
-            files(&format!("{hidden}></div>")),
-            [("/big.jpg".into(), false)],
-            "it still loads when it isn't late"
         );
         let picture = r#"<picture><source media="(min-width: 800px)" srcset="/wide.jpg"><source type="image/webp" srcset="/a.webp"><img src="/a.jpg"></picture>"#;
         assert_eq!(files(picture), [("/a.webp".into(), false)]);

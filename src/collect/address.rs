@@ -18,19 +18,29 @@ const FILES_BYTES: u64 = 80 << 20;
 /// More rounds of visits only when they fit in this time.
 const TIMING_TIME: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(300);
-/// What a phone's browser says when it asks for an image. Many sites send phones and modern
-/// browsers a smaller file under the same name. Our own name stays in it.
-const PHONE: &[(&str, &str)] = &[
-    ("accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"),
-    (
-        "user-agent",
-        concat!(
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36 everythingwp/",
-            env!("CARGO_PKG_VERSION")
-        ),
-    ),
-    ("sec-ch-ua-mobile", "?1"),
-];
+/// Who we say we are when we look at the page as a phone. Many sites send phones another page, or
+/// smaller files under the same name, and some only compress files for browsers. Our own name
+/// stays in it.
+const PHONE: &str = concat!(
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36 everythingwp/",
+    env!("CARGO_PKG_VERSION")
+);
+
+/// What a phone's browser says when it asks for a file of this kind.
+fn as_phone(kind: FileKind, page: &Url) -> Vec<(&'static str, String)> {
+    let accept = match kind {
+        FileKind::Page => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        FileKind::Image => "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        FileKind::Style => "text/css,*/*;q=0.1",
+        _ => "*/*",
+    };
+    let mut headers =
+        vec![("accept", accept.to_string()), ("user-agent", PHONE.to_string()), ("sec-ch-ua-mobile", "?1".to_string())];
+    if kind != FileKind::Page {
+        headers.push(("referer", format!("{}/", page.origin().ascii_serialization())));
+    }
+    headers
+}
 /// Extra visits when the time without a cache is close to a limit.
 const MORE_VISITS: usize = 6;
 
@@ -62,6 +72,14 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
         return page;
     }
 
+    if let Some(next) = &parts.sends_on {
+        page.visit = Visit::Failed(format!(
+            "The page only sends visitors on to {}. Test that address instead.",
+            text::clean(next.as_str(), 200)
+        ));
+        return page;
+    }
+
     let f = &mut page.facts;
     let address = Source::Address;
     f.put(&REQUESTED, text::clean(start.as_str(), 300), address);
@@ -87,7 +105,14 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
     }
 
     say("Measuring the files named in the page");
-    measure_files(client, f, &first, &parts).await;
+    // Phones can get another page than the one we timed. If the site turns this request away,
+    // the first page is still a real one.
+    let phone = client.follow(first.response.url.clone(), &as_phone(FileKind::Page, &start), PAGE_LIMIT).await.ok();
+    let phone = phone.filter(|p| problem_with(&p.response, "").is_none());
+    match phone.map(|p| (html::read(&p.response.text(), &p.response.url), p)) {
+        Some((parts, page)) if parts.looks_like_html => measure_files(client, f, &page, &parts).await,
+        _ => measure_files(client, f, &first, &parts).await,
+    }
     page
 }
 
@@ -273,17 +298,12 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let total = std::sync::atomic::AtomicU64::new(0);
     let total = &total;
 
-    let plain = vec![("accept", "*/*".to_string())];
-    let as_phone: Vec<(&str, String)> = PHONE.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
-    let (plain, as_phone) = (&plain, &as_phone);
-
     let results: Vec<(usize, Option<Response>)> = futures_util::stream::iter(parts.files.iter().enumerate())
         .map(|(i, file)| async move {
             if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
                 return (i, None);
             }
-            let headers = if file.kind == FileKind::Image { &as_phone } else { &plain };
-            let got = client.follow(file.url.clone(), headers, FILE_LIMIT).await.ok();
+            let got = client.follow(file.url.clone(), &as_phone(file.kind, page_url), FILE_LIMIT).await.ok();
             let got = got.map(|g| g.response).filter(|r| r.status == 200);
             if let Some(r) = &got {
                 total.fetch_add(r.sent_bytes, std::sync::atomic::Ordering::Relaxed);

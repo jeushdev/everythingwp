@@ -104,7 +104,7 @@ Fix these first
   1. Turn on page caching (likely cause, about an hour)
   2. Find out why building a page is slow (not clear yet, two to three hours)
 
-8 of 24 checks ran. 2 need attention, 6 are fine and 0 are for information.
+8 of 24 checks ran. 2 need attention, 5 are fine and 1 is for information.
 
 Report:    everythingwp-audits/example.com/2026-12-26-010425/report.html
 ```
@@ -143,8 +143,8 @@ listed is enough.
 | Page cache | Visitors get a stored copy | Address |
 | Compression | Text files are sent compressed | Address |
 | Browser caching | A year or longer for files that never change | Address |
-| Size of files named in the page | On a phone, 1,600 KiB is the target, flagged above 5,000 KiB | Address |
-| Images | No image over 300 KB\* on a phone, and the main image isn't set to load late | Address |
+| Size of files named in the page | On a phone, flagged above 5,000 KiB. Never called fine, because styles and scripts load more | Address |
+| Images | No image over 300 KB\* on a phone, and a hint if the first big one is set to load late | Address |
 | Scripts and styles | No scripts that hold up the page, and at most 5 style files\* | Address |
 | Redirects | Fewer than two, and none that makes the wait too long\* | Address |
 | Google speed score | 90 or more | Google key |
@@ -264,9 +264,21 @@ that and doesn't guess. An AI never decides the result.
 - Which plugin makes a page slow to build. It can say that building is slow and list the usual
   reasons.
 - The site's speed for visitors in another part of the world. It measures from your computer.
-- Files that scripts load later, or images larger than their place on the screen. Google's test
-  covers both.
+- Videos, embeds, fonts and other files that styles or scripts load, or images larger than their
+  place on the screen. Google's test covers these.
 - Hacked files.
+
+### How the answers are checked
+
+Every change to the code is compared with something outside it, and a difference fails the tests:
+
+- Real Chrome opens 33 awkward pages and a WordPress site as a phone would. The files, images,
+  sizes, compression, browser caching, redirects and wait in the audit have to agree with it.
+- A practice WordPress reports what it really runs with, and the inside checks have to agree.
+- Faults are planted one at a time. Each has to be found, and nothing else.
+
+What only a browser can know, such as whether a late image is ever shown, is marked as an estimate
+and never becomes something to fix.
 
 ## Before and after
 

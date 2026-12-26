@@ -106,7 +106,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
                 p { (tally_sentence(a)) }
                 (results(a, version))
                 @if a.facts.pages.iter().any(|p| p.facts.get(&FILES).is_some()) {
-                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view. Fonts and other files that styles or scripts load aren’t counted, so the real total can be larger." }
+                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view. Videos, embeds, fonts and other files that styles or scripts load aren’t counted, so the real total can be larger. Phones may load estimated images smaller, or not at all." }
                 }
                 (compared(a))
             }
@@ -151,13 +151,13 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
             @if let Some(s) = skip { (bar("Visit that skips any cache", s, false)) }
             (bar("Good", 800.0, true))
             p.note {
-                "Middle value of " (t.samples.len()) " requests from " (a.from) ". Normal visits "
+                "Normal visit is the middle of " (t.samples.len()) " requests from " (a.from) ". Normal visits "
                 @if seconds(low) == seconds(high) { "all took " @if low >= 100.0 { "about " } (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
                 ". Connecting took " (seconds_long(connect))
                 " and the server’s own answer took " (seconds_long(t.middle(|s| s.server_ms))) "; 0.6 seconds or less is good for that part."
                 @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) ", the middle of " (u.samples.len()) "." }
                 @if let Some(first) = page.facts.get(&FIRST_BUILD).filter(|_| skipped.is_some()) {
-                    " On the very first of those visits it took " (seconds_long(first.server_ms)) ", which isn’t counted."
+                    " On the very first of those visits the whole wait was " (seconds_long(first.page_ms())) ", which isn’t counted."
                 }
                 @if a.proxied { " The visits went through a proxy, so connection times are not reliable." }
             }

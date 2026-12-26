@@ -37,7 +37,7 @@ jobs:
       - run: shellcheck -s sh server/everythingwp-server.sh
 
   practice-site:
-    # A real WordPress with planted faults.
+    # A real WordPress with planted faults, compared with real Chrome and with WordPress itself.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -55,4 +55,4 @@ jobs:
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: |
           sudo practice/practice.sh setup 7.2 8082
-          sudo env "PATH=$PATH" PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" python3 practice/matrix.py 8082
+          sudo env "PATH=$PATH" PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" practice/check.sh 8082

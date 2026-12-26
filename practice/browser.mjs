@@ -1,0 +1,284 @@
+// Checks everythingwp against a real browser. Chrome is the judge: it opens each page as the
+// phone that the report names, and anything the audit states differently fails the test.
+//
+//   node practice/browser.mjs                       awkward pages from a small server here
+//   node practice/browser.mjs https://example.com/  a real page you're allowed to test
+//
+// Needs Playwright with Chromium. EWP_PROGRAM picks another copy of the program.
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PROGRAM = process.env.EWP_PROGRAM || join(HERE, '../target/debug/everythingwp');
+const PHONE = { viewport: { width: 412, height: 823 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true };
+const LARGE = 300 * 1024;
+const YEAR = 'max-age=31536000';
+
+// ---- Awkward pages. Each is written the way real themes and plugins write them. ----
+
+const set = (n) => `/${n}-300.jpg 300w, /${n}-768.jpg 768w, /${n}-1536.jpg 1536w, /${n}-2560.jpg 2560w`;
+const PAGES = {
+  'plain images': '<img src="/a.jpg"><img src="/b.jpg" loading="lazy">',
+  'sizes for the whole width': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="100vw">`,
+  'no sizes': `<img src="/a-2560.jpg" srcset="${set('a')}">`,
+  'sizes from WordPress': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="(max-width: 2560px) 100vw, 2560px">`,
+  'tall-screen sizes': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="(max-aspect-ratio: 3/2) 150vh, 100vw">`,
+  'sizes in rem and calc': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="10rem"><img src="/b-2560.jpg" srcset="${set('b')}" sizes="calc(50vw - 1rem)">`,
+  'sizes with or': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="(min-width: 900px), (max-width: 500px) 20vw, 100vw">`,
+  'sizes with not': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="not all and (min-width: 900px) 20vw, 100vw">`,
+  'sizes in newer writing': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="(width <= 600px) 20vw, 100vw">`,
+  'broken sizes': `<img src="/a-2560.jpg" srcset="${set('a')}" sizes="20%, 30vw">`,
+  'automatic sizes': `<div style="width:120px"><img width="2560" height="1700" style="width:100%;height:auto" loading="lazy" src="/a-2560.jpg" srcset="${set('a')}" sizes="auto, 100vw"></div>`,
+  'sharpness list': '<img src="/a.jpg" srcset="/a2.jpg 2x, /a3.jpg 3x">',
+  'picture by width': '<picture><source media="(min-width: 800px)" srcset="/wide.jpg"><source media="(max-width: 799px)" srcset="/phone.jpg"><img src="/old.jpg"></picture>',
+  'picture by format': '<picture><source type="image/jxl" srcset="/a.jxl"><source type="image/avif" srcset="/a.avif"><img src="/a.jpg"></picture>',
+  'image hidden on phones': '<style>@media(max-width:767px){.elementor-hidden-mobile{display:none}}</style><div class="elementor-hidden-mobile"><img loading="lazy" src="/hidden.jpg"></div><img src="/a.jpg">',
+  'delayed by a plugin': '<img class="lazy" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/a.jpg"><script>document.querySelectorAll("img.lazy").forEach(i=>i.src=i.dataset.src)</script>',
+  'image without script': '<noscript><img src="/never.jpg"></noscript><img src="/a.jpg">',
+  'image in a template': '<template><img src="/never.jpg"></template><img src="/a.jpg">',
+  'image named twice': '<img src="/a.jpg"><img src="/a.jpg#again"><img src="a.jpg">',
+  'phone gets another file': '<img src="/for-phones.jpg">',
+  'missing image': '<img src="/missing.jpg"><img src="/a.jpg">',
+  'image early': { head: `<link rel="preload" as="image" href="/hero.jpg"><link rel="preload" as="image" href="/b-2560.jpg" imagesrcset="${set('b')}" imagesizes="100vw">`, body: `<img src="/hero.jpg"><img src="/b-2560.jpg" srcset="${set('b')}" sizes="100vw">` },
+  'scripts of every kind': { head: '<script src="/hold.js"></script><script defer src="/defer.js"></script><script async src="/async.js"></script><script type="module" src="/module.js"></script><script nomodule src="/old.js"></script><script type="text/plain" src="/consent.js"></script><script type="litespeed/javascript" src="/later.js"></script><script type="abc123-text/javascript" src="/rocket.js"></script><script type="application/javascript" src="/hold2.js"></script><script type="speculationrules">{}</script>', body: '<script src="/end.js"></script>' },
+  'styles of every kind': { head: '<link rel="stylesheet" href="/a.css"><link rel="stylesheet" href="/print.css" media="print"><link rel="stylesheet" href="/swap.css" media="print" onload="this.media=\'all\'"><link rel="stylesheet" href="/wide.css" media="(min-width: 800px)"><link rel="stylesheet" href="/small.css" media="only screen and (max-width: 768px)"><link rel="stylesheet" href="/screen.css" media="screen"><link rel="stylesheet" href="/both.css" media="screen, print"><link rel="alternate stylesheet" title="x" href="/other.css"><link rel="stylesheet" href="/off.css" disabled><link rel="stylesheet" type="text/less" href="/no.less">', body: '<p>Text</p>' },
+  'files fetched early': { head: '<link rel="preload" as="style" href="/early.css" onload="this.onload=null;this.rel=\'stylesheet\'"><link rel="preload" as="script" href="/early.js"><link rel="preload" as="font" type="font/woff2" crossorigin href="/a.woff2"><link rel="modulepreload" href="/mod.js"><link rel="prefetch" href="/next.js"><link rel="preconnect" href="/"><link rel="preload" as="image" href="/wide-only.jpg" media="(min-width: 900px)">', body: '<p>Text</p><script src="/early.js"></script>' },
+  'another base address': { head: '<base href="/sub/"><link rel="stylesheet" href="a.css">', body: '<img src="c.jpg"><img src="/d.jpg">' },
+  'files not compressed': { head: '<link rel="stylesheet" href="/raw.css"><link rel="stylesheet" href="/packed.css">', body: '<script defer src="/raw.js"></script>' },
+  'only browsers get compression': { head: '<link rel="stylesheet" href="/ua-packed.css">', body: '<p>Text</p>' },
+  'browser caching': { head: '<link rel="stylesheet" href="/year.css"><link rel="stylesheet" href="/nocache.css"><link rel="stylesheet" href="/nostore.css"><link rel="stylesheet" href="/unsaid.css"><link rel="stylesheet" href="/expires.css"><link rel="stylesheet" href="/expired.css"><link rel="stylesheet" href="/zero.css">', body: '<p>Text</p>' },
+  'phones get another page': 'phones',
+  'two redirects': { redirects: 2, body: '<img src="/a.jpg">' },
+  'slow answer': { wait: 700, body: '<img src="/a.jpg">' },
+  'sent on by the page': { head: '<meta http-equiv="refresh" content="0; url=/plain-images/">', body: 'Moving' },
+};
+const slug = (name) => name.replaceAll(' ', '-');
+// A small photo. More bytes are added inside it, so that browsers still read it as one.
+const PHOTO = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAQABgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCWiiiuY3CiiigD/9k=', 'base64');
+const noise = randomBytes(400 * 1024);
+function photo(size) {
+  const parts = [PHOTO.subarray(0, 2)];
+  for (let left = size - PHOTO.length; left > 4; ) {
+    const n = Math.min(left - 4, 60000);
+    parts.push(Buffer.from([0xff, 0xfe, (n + 2) >> 8, (n + 2) & 255]), noise.subarray(0, n));
+    left -= n + 4;
+  }
+  return Buffer.concat([...parts, PHOTO.subarray(2)]);
+}
+const words = 'body p.photo{color:#123456;margin:0 auto}\n'.repeat(900);
+
+function file(path, headers) {
+  const phone = /Mobile/.test(headers['user-agent'] || '');
+  const name = path.split('/').pop();
+  if (name.startsWith('missing')) return [404, {}, ''];
+  const cache = {
+    'nocache.css': { 'cache-control': 'no-cache' }, 'nostore.css': { 'cache-control': 'no-store' }, 'zero.css': { 'cache-control': 'max-age=0, must-revalidate' },
+    'unsaid.css': { 'last-modified': new Date(Date.now() - 864e5 * 900).toUTCString() },
+    'expires.css': { expires: new Date(Date.now() + 864e5 * 400).toUTCString() }, 'expired.css': { expires: new Date(0).toUTCString() },
+  }[name] || { 'cache-control': YEAR };
+  if (/\.(css|js|less)$/.test(name)) {
+    const type = name.endsWith('js') ? 'text/javascript' : 'text/css';
+    const text = name.endsWith('js') ? `/*${words.replaceAll('/', '')}*/` : words;
+    const plain = name.startsWith('raw') || (name.startsWith('ua-') && !/Mozilla/.test(headers['user-agent'] || ''));
+    if (plain) return [200, { 'content-type': type, ...cache }, text];
+    return [200, { 'content-type': type, 'content-encoding': 'gzip', ...cache }, gzipSync(text)];
+  }
+  // Every image has its own size, so a wrong choice shows up in the bytes too.
+  let size = 5000 + (name.length * 37 + name.charCodeAt(0) * 11) % 9000;
+  const width = Number(/-(\d+)\.jpg$/.exec(name)?.[1] || 0);
+  if (width) size = width * 150;
+  if (name === 'for-phones.jpg' && !(phone && /image\/webp/.test(headers.accept || ''))) size = 390 * 1024;
+  if (name === 'hidden.jpg' || name === 'wide.jpg') size = 380 * 1024;
+  return [200, { 'content-type': name.endsWith('woff2') ? 'font/woff2' : 'image/jpeg', ...cache }, photo(size)];
+}
+
+function answer(request, reply) {
+  const path = new URL(request.url, 'http://x').pathname;
+  const name = Object.keys(PAGES).find((n) => path === `/${slug(n)}/` || path.startsWith(`/${slug(n)}/hop`));
+  if (!name) {
+    const [status, headers, body] = path === '/favicon.ico' ? [204, {}, ''] : file(path, request.headers);
+    return void reply.writeHead(status, headers).end(body);
+  }
+  let page = PAGES[name];
+  if (page === 'phones') page = /Mobile/.test(request.headers['user-agent']) ? '<img src="/phone.jpg">' : '<img src="/wide.jpg">';
+  if (typeof page === 'string') page = { body: page };
+  const hop = Number(/hop(\d)/.exec(path)?.[1] ?? 0);
+  if (hop) return void reply.writeHead(302, { location: hop > 1 ? `/${slug(name)}/hop${hop - 1}` : `/${slug(name)}/` }).end();
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width">${page.head || ''}<title>${name}</title></head><body>${page.body}</body></html>`;
+  setTimeout(() => reply.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' }).end(gzipSync(html)), page.wait || 0);
+}
+
+// ---- What Chrome does. ----
+
+/** Opens the page twice as the phone and notes every file, then what a second visit asks for. */
+async function chrome(browser, url) {
+  const agent = `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version()} Mobile Safari/537.36`;
+  const context = await browser.newContext({ ...PHONE, userAgent: agent });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Network.enable');
+  const files = new Map();
+  let html = '';
+  let redirects = 0;
+  const seen = new Map();
+  let again = new Map();
+  let second = false;
+  cdp.on('Network.requestWillBeSent', (e) => {
+    const from = e.initiator;
+    if (!second && e.redirectResponse && e.type === 'Document' && e.documentURL === e.request.url) redirects += 1;
+    // A page's own tags have the page as their origin. Styles and scripts that load more don't.
+    const direct = from.type === 'parser' && (from.url || '').split('#')[0].split('?')[0] === page.url().split('#')[0].split('?')[0];
+    seen.set(e.requestId, { url: e.request.url.split('#')[0], type: e.type, direct, frame: e.frameId, early: from.type === 'preload' || e.request.isLinkPreload });
+  });
+  cdp.on('Network.responseReceived', (e) => {
+    const s = seen.get(e.requestId);
+    if (!s) return;
+    const h = Object.fromEntries(Object.entries(e.response.headers).map(([k, v]) => [k.toLowerCase(), v]));
+    Object.assign(s, { status: e.response.status, kept: e.response.fromDiskCache || e.response.fromPrefetchCache || seen.get(e.requestId).memory, headers: h });
+    if (second) again.set(s.url, s);
+    else if (!files.has(s.url)) files.set(s.url, s);
+  });
+  cdp.on('Network.requestServedFromCache', (e) => { const s = seen.get(e.requestId); if (s) s.memory = true; });
+  cdp.on('Network.loadingFinished', (e) => { const s = seen.get(e.requestId); if (s) s.wire = e.encodedDataLength; });
+  await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+  html = await (await page.context().request.get(page.url(), { headers: { 'user-agent': agent } })).text().catch(() => '');
+  await page.waitForTimeout(300);
+  await page.waitForLoadState('load');
+  // Scroll through the page, so that late images load.
+  await page.evaluate(async () => {
+    for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 40000); y += 400) {
+      scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  });
+  await page.waitForTimeout(900);
+  const told = await page.evaluate((html) => {
+    const base = document.querySelector('base')?.href || location.href;
+    const head = new DOMParser().parseFromString(html, 'text/html').head;
+    const nav = performance.getEntriesByType('navigation')[0];
+    return {
+      url: location.href,
+      wait: nav.responseStart - nav.startTime,
+      files: performance.getEntriesByType('resource').map((r) => ({ url: r.name, bytes: r.encodedBodySize, full: r.decodedBodySize, blocking: r.renderBlockingStatus, by: r.initiatorType })),
+      holding: [...head.querySelectorAll('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]')].map((e) => new URL(e.getAttribute('src') || e.getAttribute('href'), base).href),
+    };
+  }, html);
+  for (const r of told.files) {
+    const s = files.get(r.url.split('#')[0]);
+    if (s && s.bytes === undefined) Object.assign(s, { bytes: r.bytes, full: r.full, blocking: r.blocking === 'blocking', by: r.by });
+  }
+  second = true;
+  await page.goto('about:blank');
+  await page.goto(told.url, { waitUntil: 'load', timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const main = files.get(told.url.split('#')[0]);
+  await context.close();
+  const moved = [...files.values()].filter((f) => f.type === 'Document' && f.status === 200).length > 1;
+  for (const f of files.values()) f.bytes ||= f.wire;
+  return { ...told, html, redirects, page: main, files, again, moved };
+}
+
+function audit(url) {
+  const out = mkdtempSync(join(tmpdir(), 'ewp-browser-'));
+  const local = /^http:\/\/127\./.test(url) ? ['--allow-private'] : [];
+  return new Promise((done) => {
+    execFile(PROGRAM, ['audit', url, ...local, '--no-questions', '--no-google', '--no-open', '--out', join(out, 'a')], (error, stdout, stderr) => {
+      try {
+        const all = JSON.parse(readFileSync(join(out, 'a/audit.json'), 'utf8'));
+        const page = all.facts.pages[0];
+        done({ all, visit: page.visit, fact: (k) => page.facts.facts[k]?.value, row: (id) => all.results.find((r) => r.id === id) });
+      } catch {
+        done({ failed: `${stdout}\n${stderr}` });
+      } finally {
+        rmSync(out, { recursive: true, force: true });
+      }
+    });
+  });
+}
+
+// ---- The comparison. ----
+
+const nameOf = (url) => decodeURIComponent(new URL(url).pathname.split('/').pop());
+const near = (a, b, share, slack) => Math.abs(a - b) <= Math.max(b * share, slack);
+
+/** Returns what the audit says wrongly, and what it leaves open. */
+function compare(a, c, real) {
+  const wrong = [];
+  const open = [];
+  if (a.failed) return { wrong: [`no audit: ${a.failed.trim()}`], open };
+  if (/only sends visitors on/.test(a.visit.why)) return { wrong: c.moved ? [] : ['says the page sends people on, but Chrome stays'], open };
+  if (!c.page || c.page.status !== 200) return { wrong: ["Chrome didn't open the page, so nothing was compared"], open };
+  if (a.visit.result !== 'loaded') return { wrong, open, visit: `${a.visit.result}: ${a.visit.why ?? JSON.stringify(a.visit)}` };
+  const listed = a.fact('page.files').slice(1);
+  const got = [...c.files.values()].filter((f) => f.status === 200 && f.url !== c.url);
+  const find = (x) => got.filter((g) => nameOf(g.url) === x.name || (x.name.endsWith('…') && nameOf(g.url).startsWith(x.name.slice(0, -1))) || (x.url && x.url === g.url));
+  // A file that the audit is sure of must be one Chrome downloads, at the same size.
+  for (const x of listed) {
+    const hits = find(x);
+    if (!hits.length) (x.unsure ? open : wrong).push(`counts ${x.name}, which Chrome doesn't download`);
+    else if (!hits.some((h) => !h.bytes || near(x.bytes, h.bytes, 0.03, 900))) (x.unsure ? open : wrong).push(`${x.name} is ${x.bytes} bytes, but ${hits.map((h) => h.bytes)} in Chrome`);
+  }
+  // A file that the page's own tags name and Chrome downloads must be counted. The report says
+  // that files loaded by styles aren't, which is how most fonts load.
+  const kinds = { Script: 'script', Stylesheet: 'style', Image: 'image', Font: 'font' };
+  const unsure = listed.some((x) => x.unsure);
+  for (const g of got.filter((g) => kinds[g.type] && (g.type === 'Font' ? g.early : g.direct || g.early) && !g.url.startsWith('data:') && c.html.includes(nameOf(g.url)))) {
+    if (!listed.some((x) => find(x).includes(g))) (g.type === 'Image' && unsure ? open : wrong).push(`misses ${nameOf(g.url)} (${g.type.toLowerCase()}, ${g.bytes} bytes)`);
+  }
+  // Nothing may be called large that Chrome gets small.
+  const large = got.filter((g) => g.type === 'Image' && g.direct && g.bytes > LARGE).length;
+  const said = listed.filter((x) => x.kind === 'image' && !x.unsure && x.bytes > LARGE).length;
+  if (said > large) wrong.push(`calls ${said} images large, Chrome gets ${large}`);
+  if (a.row('images').status === 'good' && large) wrong.push(`says no image is large, Chrome gets ${large}`);
+  // Files that hold the page up.
+  for (const [type, fact] of [['Script', 'page.blocking_scripts'], ['Stylesheet', 'page.blocking_styles']]) {
+    // Chrome also puts this label on files that are only fetched early, which hold nothing up
+    // unless a tag in the head uses them too.
+    const n = got.filter((g) => g.type === type && g.blocking && g.by !== 'css' && (!g.early || c.holding.includes(g.url))).length;
+    if (a.fact(fact) !== n) wrong.push(`${fact} is ${a.fact(fact)}, but ${n} in Chrome`);
+  }
+  // Compression, and how long files are kept.
+  for (const x of listed) {
+    for (const g of find(x).slice(0, 1)) {
+      if (x.could_save && g.headers['content-encoding']) wrong.push(`${x.name} is called uncompressed`);
+      const later = c.again.get(g.url);
+      if (!later) continue;
+      if (x.keep_seconds > 3600 && !later.kept) wrong.push(`${x.name} is called kept, but Chrome asks again`);
+      if (x.keep_seconds === 0 && later.kept) wrong.push(`${x.name} is called not kept, but Chrome keeps it`);
+    }
+  }
+  if (a.fact('page.redirects') !== c.redirects) wrong.push(`${a.fact('page.redirects')} redirects, but ${c.redirects} in Chrome`);
+  if (!real && !near(a.fact('page.wait_ms'), c.wait, 0.25, 120)) wrong.push(`the wait is ${a.fact('page.wait_ms')} ms, but ${Math.round(c.wait)} in Chrome`);
+  const total = got.filter((g) => kinds[g.type]).reduce((n, g) => n + (g.bytes || 0), c.page?.wire || 0);
+  return { wrong, open, sizes: `${Math.round(a.fact('page.bytes') / 1024)} KB, Chrome ${Math.round(total / 1024)} KB with everything that loads later; wait ${a.fact('page.wait_ms')} ms, Chrome ${Math.round(c.wait)} ms` };
+}
+
+const addresses = process.argv.slice(2);
+const proxy = addresses.length && process.env.EVERYTHINGWP_PROXY ? { server: process.env.EVERYTHINGWP_PROXY } : undefined;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, proxy });
+const server = createServer(answer).listen(0, '127.0.0.1');
+await new Promise((r) => server.once('listening', r));
+const home = `http://127.0.0.1:${server.address().port}`;
+let bad = 0;
+const jobs = addresses.length ? addresses.map((u) => [u, u, true]) : Object.entries(PAGES).map(([n, p]) => [n, `${home}/${slug(n)}/${p.redirects ? `hop${p.redirects}` : ''}`, false]);
+for (const [name, url, real] of jobs) {
+  const a = await audit(url);
+  const c = await chrome(browser, url);
+  const r = compare(a, c, real);
+  bad += r.wrong.length > 0;
+  console.log(r.wrong.length ? 'BAD ' : 'ok  ', name, real || r.visit ? `(${r.visit || r.sizes})` : '');
+  r.wrong.forEach((w) => console.log('       wrong:', w));
+  if (real) r.open.forEach((w) => console.log('       left open:', w));
+}
+await browser.close();
+server.close();
+console.log(bad ? `${bad} of ${jobs.length} pages differ from Chrome.` : `All ${jobs.length} pages agree with Chrome.`);
+process.exit(bad ? 1 : 0);

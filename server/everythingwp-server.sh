@@ -131,19 +131,29 @@ $get = function ($i) use ($in) {
 	return @unserialize(base64_decode($v), array("allowed_classes" => array("stdClass")));
 };
 $on = $get(0); $plugins = $get(1); $themes = $get(2); $core = $get(3);
-if (is_array($on)) echo "plugins_active=", count($on), "\n";
-if (is_array($on) && isset($plugins->checked)) {
-	$all = array_keys((array) $plugins->checked);
-	echo "plugins_inactive=", count(array_diff($all, $on)), "\n";
-	echo "plugins_outdated=", count((array) ($plugins->response ?? array())), "\n";
+# The saved lists can be days old. The plugin folder itself says which plugins are there.
+$here = getenv("EWP_FOLDER") . "/wp-content/plugins/";
+$all = array();
+foreach (array_merge((array) glob($here . "*.php"), (array) glob($here . "*/*.php")) as $file) {
+	if (stripos((string) @file_get_contents($file, false, null, 0, 8192), "Plugin Name:") !== false) $all[] = substr($file, strlen($here));
 }
-if (isset($themes->checked)) echo "themes_outdated=", count((array) ($themes->response ?? array())), "\n";
+$fresh = function ($list) { return isset($list->last_checked) && time() - 3 * 86400 < $list->last_checked; };
+$network = getenv("EWP_NETWORK") !== "0";
+if (is_array($on) && $all && !$network) {
+	echo "plugins_active=", count(array_intersect($on, $all)), "\n";
+	echo "plugins_inactive=", count(array_diff($all, $on)), "\n";
+	if ($fresh($plugins)) echo "plugins_outdated=", count(array_intersect(array_keys((array) ($plugins->response ?? array())), $all)), "\n";
+}
+if ($fresh($themes)) echo "themes_outdated=", count((array) ($themes->response ?? array())), "\n";
 $first = $core->updates[0] ?? null;
-if (isset($first->response, $core->version_checked)) {
+if ($fresh($core) && isset($first->response, $core->version_checked)) {
 	echo "wp_latest=", $first->response === "latest" ? "yes" : "no", "\n", "wp_checked=", $core->version_checked, "\n";
 }
 '
 encoded() { sql "SELECT TO_BASE64(option_value) FROM ${prefix}options WHERE option_name = '$1' LIMIT 1" | sed 's/\\n//g' | tr -d '\n\r '; }
+# In a network of sites, plugins can also be switched on for all of them at once.
+EWP_NETWORK=$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${prefix}blogs'")
+export EWP_NETWORK
 printf '["%s","%s","%s","%s"]' "$(encoded active_plugins)" "$(encoded _site_transient_update_plugins)" \
 	"$(encoded _site_transient_update_themes)" "$(encoded _site_transient_update_core)" |
 	php -d display_errors=0 -r "$count" 2>/dev/null

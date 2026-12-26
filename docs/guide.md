@@ -220,11 +220,11 @@ switched them off. Use the dashboard way.
 
 ## What it can't see
 
-- Whether an image is larger than its place on the screen, and files that scripts or
-  styles load, such as fonts. Google's test shows these.
+- Whether an image is larger than its place on the screen, videos, embeds, and files
+  that scripts or styles load, such as fonts. Google's test shows these.
 - What a computer downloads. Images are chosen as a phone would choose them (412 pixels wide,
-  2.625x screen), from the sizes and formats the site offers. If the page leaves the size to its
-  styles, the report says it can't tell instead of calling an image large.
+  2.625x screen), from the sizes and formats the site offers. Images that load late, or whose
+  size depends on the page's styles, are estimates. The report never calls those large.
 - Speed for visitors somewhere else in the world.
 - Why a plugin is slow inside. It can say that building the page is slow and list the usual
   reasons, but not which plugin.

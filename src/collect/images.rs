@@ -7,9 +7,6 @@ const SHARPNESS: f64 = 2.625;
 /// How reports name that screen.
 pub const SCREEN: &str = "a phone 412 pixels wide with a sharp (2.625x) screen";
 
-/// Classes that page builders use to hide something on phones.
-const HIDDEN: &[&str] = &["elementor-hidden-mobile", "elementor-hidden-phone", "hidden-mobile", "hide-on-mobile"];
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub address: String,
@@ -94,7 +91,12 @@ fn space(sizes: Option<&str>) -> (f64, bool) {
         }
         let words = split(&part, ' ');
         let (width, media) = words.split_last().expect("never empty");
-        match media_matches(&media.join(" ")) {
+        let media = media.join(" ");
+        // Kinds of screen, such as "all", aren't allowed here. Browsers pass over the entry.
+        if !media.is_empty() && !media.starts_with('(') && !media.starts_with("not (") {
+            continue;
+        }
+        match media_matches(&media) {
             Some(false) => continue,
             Some(true) => {}
             None => {
@@ -104,7 +106,9 @@ fn space(sizes: Option<&str>) -> (f64, bool) {
         }
         return match length(width) {
             Some(w) => (w, unsure),
-            None => (WIDTH, true),
+            // A sum we don't work out. Anything else is a mistake, which browsers pass over.
+            None if width.ends_with(')') && !width.starts_with('(') => (WIDTH, true),
+            None => continue,
         };
     }
     (WIDTH, unsure)
@@ -147,34 +151,100 @@ fn length(text: &str) -> Option<f64> {
 
 /// Whether a condition such as "(max-width: 600px)" is true on the phone. None when we can't tell.
 pub fn media_matches(media: &str) -> Option<bool> {
-    let media = media.trim().to_ascii_lowercase();
-    if media.is_empty() {
+    let media = media.to_ascii_lowercase();
+    if media.trim().is_empty() {
         return Some(true);
     }
-    let mut all = Some(true);
-    for part in media.split(" and ") {
-        let part = part.trim();
-        let one = match part {
-            "all" | "screen" | "only screen" => Some(true),
-            "print" => Some(false),
-            _ => part.strip_prefix('(').and_then(|p| p.strip_suffix(')')).and_then(|p| p.split_once(':')).and_then(
-                |(name, value)| match name.trim() {
-                    "max-width" => Some(WIDTH <= length(value.trim())?),
-                    "min-width" => Some(WIDTH >= length(value.trim())?),
-                    "max-aspect-ratio" => Some(WIDTH / HEIGHT <= ratio(value)?),
-                    "min-aspect-ratio" => Some(WIDTH / HEIGHT >= ratio(value)?),
-                    "orientation" => Some(value.trim() == "portrait"),
-                    _ => None,
-                },
-            ),
-        };
-        match one {
-            Some(false) => return Some(false),
-            Some(true) => {}
-            None => all = None,
+    // Commas mean "or".
+    any(split(&media, ',').into_iter().map(|one| {
+        let one = one.trim();
+        match one.strip_prefix("not ") {
+            Some(rest) if !rest.trim_start().starts_with('(') => all_of(rest).map(|yes| !yes),
+            _ => all_of(one.strip_prefix("only ").unwrap_or(one)),
         }
+    }))
+}
+
+fn any(parts: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+    let parts: Vec<Option<bool>> = parts.collect();
+    if parts.contains(&Some(true)) {
+        return Some(true);
     }
-    all
+    (!parts.contains(&None)).then_some(false)
+}
+
+fn all_of(text: &str) -> Option<bool> {
+    any(text.split(" and ").map(|part| condition(part.trim()).map(|yes| !yes))).map(|no| !no)
+}
+
+fn condition(text: &str) -> Option<bool> {
+    if let Some(rest) = text.strip_prefix("not ") {
+        return condition(rest.trim()).map(|yes| !yes);
+    }
+    match text {
+        "all" | "screen" => return Some(true),
+        "print" | "speech" | "tty" | "tv" | "projection" | "handheld" | "braille" | "embossed" | "aural" => {
+            return Some(false);
+        }
+        _ => {}
+    }
+    let inside = text.strip_prefix('(')?.strip_suffix(')')?.trim();
+    if inside.contains('(') {
+        return any(split(inside, ' ').split(|w| *w == "or").map(|words| all_of(&words.join(" "))));
+    }
+    let Some((name, value)) = inside.split_once(':') else {
+        return compare(inside);
+    };
+    let value = value.trim();
+    match name.trim() {
+        "max-width" => Some(WIDTH <= length(value)?),
+        "min-width" => Some(WIDTH >= length(value)?),
+        "max-height" => Some(HEIGHT <= length(value)?),
+        "min-height" => Some(HEIGHT >= length(value)?),
+        "max-aspect-ratio" => Some(WIDTH / HEIGHT <= ratio(value)?),
+        "min-aspect-ratio" => Some(WIDTH / HEIGHT >= ratio(value)?),
+        "-webkit-min-device-pixel-ratio" => Some(SHARPNESS >= value.parse().ok()?),
+        "-webkit-max-device-pixel-ratio" => Some(SHARPNESS <= value.parse().ok()?),
+        "min-resolution" => Some(SHARPNESS >= sharpness(value)?),
+        "max-resolution" => Some(SHARPNESS <= sharpness(value)?),
+        "orientation" => Some(value == "portrait"),
+        "hover" | "any-hover" => Some(value == "none"),
+        "pointer" | "any-pointer" => Some(value == "coarse"),
+        // People choose these on their own phone. These are what most phones say.
+        "prefers-reduced-motion" | "prefers-contrast" => Some(value == "no-preference"),
+        "prefers-color-scheme" => Some(value == "light"),
+        _ => None,
+    }
+}
+
+/// The newer way to write a width, such as "width <= 600px" or "400px < width < 700px".
+fn compare(text: &str) -> Option<bool> {
+    let spaced = text.replace("<=", " ≤ ").replace(">=", " ≥ ").replace('<', " < ").replace('>', " > ");
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let size = |w: &str| match w {
+        "width" => Some(WIDTH),
+        "height" => Some(HEIGHT),
+        _ => length(w),
+    };
+    if words.len() < 3 || words.len().is_multiple_of(2) || !words.iter().any(|w| matches!(*w, "width" | "height")) {
+        return None;
+    }
+    words.windows(3).step_by(2).try_fold(true, |so_far, w| {
+        let (a, b) = (size(w[0])?, size(w[2])?);
+        let yes = match w[1] {
+            "<" => a < b,
+            "≤" => a <= b,
+            ">" => a > b,
+            "≥" => a >= b,
+            _ => return None,
+        };
+        Some(so_far && yes)
+    })
+}
+
+fn sharpness(text: &str) -> Option<f64> {
+    let number = |unit: &str| text.strip_suffix(unit).and_then(|n| n.trim().parse::<f64>().ok());
+    number("dppx").or_else(|| number("x")).or_else(|| number("dpi").map(|n| n / 96.0))
 }
 
 /// A shape such as "3/2", or a plain number.
@@ -182,10 +252,6 @@ fn ratio(text: &str) -> Option<f64> {
     let (w, h) = text.split_once('/').unwrap_or((text, "1"));
     let shape = w.trim().parse::<f64>().ok()? / h.trim().parse::<f64>().ok()?;
     (shape.is_finite() && shape >= 0.0).then_some(shape)
-}
-
-pub fn hides_on_phones(class: &str) -> bool {
-    HIDDEN.contains(&class)
 }
 
 #[cfg(test)]
@@ -209,8 +275,36 @@ mod tests {
         let tall = "(max-aspect-ratio: 3/2) 150vh, 100vw";
         assert_eq!(pick("big.jpg", set, Some(tall)), ("big.jpg".into(), false));
         assert_eq!(pick("big.jpg", set, Some("(min-aspect-ratio: 3/2) 100vw, 18vh")), ("small.jpg".into(), false));
+        let mistake = Some("20%, not all and (min-width: 900px) 90vw, (max-width: 600px), 150px");
+        assert_eq!(pick("big.jpg", set, mistake), ("small.jpg".into(), false));
         assert_eq!(pick("1x.jpg", "2x.jpg 2x, 3x.jpg 3x", None), ("3x.jpg".into(), false));
         assert_eq!(pick("only.jpg", "", None), ("only.jpg".into(), false));
+    }
+
+    #[test]
+    fn conditions_are_read_for_the_phone() {
+        for yes in [
+            "",
+            "screen",
+            "only screen and (max-width: 768px)",
+            "screen, print",
+            "print, (max-width: 600px)",
+            "not all and (min-width: 900px)",
+            "not print",
+            "(width <= 600px)",
+            "(300px < width < 30em)",
+            "((min-width: 900px) or (max-width: 500px))",
+            "(-webkit-min-device-pixel-ratio: 2)",
+            "(min-resolution: 192dpi) and (hover: none)",
+        ] {
+            assert_eq!(media_matches(yes), Some(true), "{yes}");
+        }
+        for no in ["print", "(min-width: 800px)", "screen and (min-width: 48em)", "not screen", "(700px <= width)"] {
+            assert_eq!(media_matches(no), Some(false), "{no}");
+        }
+        for unknown in ["(display-mode: standalone)", "(min-width: var(--x))", "((", "width >"] {
+            assert_eq!(media_matches(unknown), None, "{unknown}");
+        }
     }
 
     #[test]

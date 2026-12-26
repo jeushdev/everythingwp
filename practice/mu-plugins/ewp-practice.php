@@ -90,6 +90,48 @@ add_action( 'init', function () {
 	}
 } );
 
+// What this WordPress really runs with, worked out here without the ways the audit uses.
+// truth.py compares an audit with it.
+add_action( 'init', function () {
+	if ( ! isset( $_GET['practice_truth'] ) ) {
+		return;
+	}
+	global $wpdb;
+	$plugins = array_filter( (array) glob( WP_PLUGIN_DIR . '/*/*.php' ), function ( $file ) {
+		return str_contains( (string) file_get_contents( $file, false, null, 0, 8192 ), 'Plugin Name:' );
+	} );
+	$size    = 0;
+	foreach ( $wpdb->get_results( 'SHOW TABLE STATUS' ) as $table ) {
+		$size += $table->Data_length + $table->Index_length;
+	}
+	$loaded = 0;
+	foreach ( $wpdb->get_results( "SELECT option_value, autoload FROM $wpdb->options" ) as $row ) {
+		$loaded += in_array( $row->autoload, array( 'yes', 'on', 'auto', 'auto-on' ), true ) ? strlen( $row->option_value ) : 0;
+	}
+	$late = 0;
+	foreach ( (array) get_option( 'cron' ) as $time => $jobs ) {
+		$late += is_int( $time ) && $time < time() - HOUR_IN_SECONDS ? count( $jobs ) : 0;
+	}
+	$active = count( (array) get_option( 'active_plugins' ) );
+	$code   = function_exists( 'opcache_get_status' ) ? opcache_get_status( false ) : false;
+	wp_send_json( array(
+		'wordpress.version'           => wp_get_wp_version(),
+		'wordpress.plugins_active'    => $active,
+		'wordpress.plugins_inactive'  => count( $plugins ) - $active,
+		'wordpress.themes_inactive'   => count( (array) glob( WP_CONTENT_DIR . '/themes/*/style.css' ) ) - 1,
+		'wordpress.memory_limit'      => wp_convert_hr_to_bytes( (string) ini_get( 'memory_limit' ) ),
+		'wordpress.debug'             => (bool) WP_DEBUG,
+		'wordpress.scheduled_late'    => $late,
+		'database.bytes'              => $size,
+		'database.autoload_bytes'     => $loaded,
+		'database.object_cache'       => (bool) wp_using_ext_object_cache(),
+		'database.revisions'          => (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->posts WHERE post_type = 'revision'" ),
+		'hosting.php_version'         => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
+		'hosting.opcache'             => ! empty( $code['opcache_enabled'] ),
+		'hosting.disk_free_bytes'     => disk_free_space( ABSPATH ),
+	) );
+} );
+
 // Photos on the home page.
 add_action( 'wp_body_open', function () {
 	if ( ! is_front_page() ) {
@@ -99,7 +141,7 @@ add_action( 'wp_body_open', function () {
 	if ( ewp_practice_has( 'phone_images' ) ) {
 		echo '<img alt="Bread" width="1200" height="800" src="' . esc_url( "$dir/large-1.jpg" ) . '" srcset="' . esc_attr( "$dir/large-1.jpg 1800w, $dir/small-1.jpg 1100w" ) . '" sizes="(max-width: 1200px) 100vw, 1200px">';
 		echo '<img alt="Photo 2" loading="lazy" src="' . esc_url( home_url( '/?practice_photo=2' ) ) . '">';
-		echo '<div class="elementor-hidden-mobile"><img alt="Photo 3" loading="lazy" src="' . esc_url( "$dir/large-3.jpg" ) . '"></div>';
+		echo '<style>@media (max-width:767px){.elementor-hidden-mobile{display:none}}</style><div class="elementor-hidden-mobile"><img alt="Photo 3" loading="lazy" src="' . esc_url( "$dir/large-3.jpg" ) . '"></div>';
 		return;
 	}
 	$big  = ewp_practice_has( 'big_images' );
@@ -107,7 +149,7 @@ add_action( 'wp_body_open', function () {
 	$size = $big ? 'large' : 'small';
 	echo '<img alt="Bread on a table" width="1200" height="800" src="' . esc_url( "$dir/$size-1.jpg" ) . '"' . $lazy . '>';
 	foreach ( range( 2, 4 ) as $n ) {
-		echo '<img alt="Photo ' . (int) $n . '" width="600" height="400" loading="lazy" src="' . esc_url( "$dir/$size-$n.jpg" ) . '">';
+		echo '<img alt="Photo ' . (int) $n . '" width="600" height="400"' . ( $big ? '' : ' loading="lazy"' ) . ' src="' . esc_url( "$dir/$size-$n.jpg" ) . '">';
 	}
 	if ( ewp_practice_has( 'design' ) ) {
 		echo '<p style="color:#ccc;background:#fff;width:1400px">Hard to read and too wide.</p><a href="/a" style="font-size:8px">a</a><a href="/b" style="font-size:8px">b</a>';
