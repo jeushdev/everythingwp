@@ -21,9 +21,9 @@ jobs:
           # GitHub's machines come with another database's files, which MariaDB can't open.
           sudo rm -rf /var/lib/mysql
           sudo install -d -o mysql -g mysql /var/lib/mysql
-          sudo aa-status 2>/dev/null | grep -iE 'mysql|maria' || true
-          ls -ld /var/lib /var/lib/mysql; id mysql
-          sudo mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null || { sudo dmesg | tail -5; exit 1; }
+          sudo -u mysql mariadb-install-db --datadir=/var/lib/mysql >/dev/null
+          # Ubuntu only lets the system's own service start it.
+          sudo systemctl start mariadb
       - run: cargo build --locked
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: |
