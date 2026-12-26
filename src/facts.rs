@@ -69,6 +69,7 @@ keys! {
     PAGE_BYTES: u64 = "page.bytes", "Total size of the page and the files it names";
     PLAIN_TEXT_FILES: u64 = "page.uncompressed_files", "Text files sent without compression";
     MAIN_IMAGE_LATE: bool = "page.main_image_late", "The first large image is set to load late";
+    SMALLER_IMAGES: bool = "page.smaller_images", "Every large image also offers other sizes for small screens";
     BLOCKING_SCRIPTS: u64 = "page.blocking_scripts", "Scripts in the head without defer or async";
     BLOCKING_STYLES: u64 = "page.blocking_styles", "Style files for every device";
     SMALL_FILE_MS: f64 = "page.small_file_ms", "The server's own answer for one small file, in milliseconds";
@@ -204,6 +205,9 @@ pub struct CacheLabel {
     pub name: String,
     pub answer: Answer,
 }
+
+/// Images above this are called large.
+pub const LARGE_IMAGE: u64 = 300 * 1024;
 
 /// What the visits showed about a page cache.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

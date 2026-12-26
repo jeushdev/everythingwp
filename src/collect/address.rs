@@ -104,22 +104,36 @@ fn problem_with(r: &Response, title: &str) -> Option<Visit> {
     None
 }
 
+#[derive(Default)]
 struct Visits {
-    normal: Timing,
-    uncached: Timing,
-    normal_labels: Vec<Vec<CacheLabel>>,
-    uncached_labels: Vec<Vec<CacheLabel>>,
+    normal: Round,
+    uncached: Round,
+}
+
+/// Visits of one kind, with what the caches said each time.
+#[derive(Default)]
+struct Round {
+    timing: Timing,
+    labels: Vec<Vec<CacheLabel>>,
+    notes: Vec<Option<(&'static str, String)>>,
+}
+
+impl Round {
+    /// Labels on more than half of the visits. A plugin's note adds one only when no header
+    /// already says that the hosting sent a stored copy.
+    fn usual(&self) -> Vec<CacheLabel> {
+        let mut labels = usual(&self.labels);
+        if !labels.iter().any(|l| l.layer == Layer::Hosting && l.answer == Answer::Hit) {
+            labels.extend(cache::stored(&self.notes));
+        }
+        labels
+    }
 }
 
 /// At least three normal visits and three that skip the cache, taken in turns so that a
 /// busy moment affects both.
 async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, Visit> {
-    let mut v = Visits {
-        normal: Timing::default(),
-        uncached: Timing::default(),
-        normal_labels: vec![],
-        uncached_labels: vec![],
-    };
+    let mut v = Visits::default();
     let began = Instant::now();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis());
     let mut last_bad = None;
@@ -142,17 +156,16 @@ async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, V
                 last_bad = problem_with(&done.response, "");
                 continue;
             }
-            let labels = cache::labels(&done.response);
-            let (timing, all) =
-                if normal { (&mut v.normal, &mut v.normal_labels) } else { (&mut v.uncached, &mut v.uncached_labels) };
-            timing.samples.push(sample(&done));
-            all.push(labels);
+            let kind = if normal { &mut v.normal } else { &mut v.uncached };
+            kind.timing.samples.push(sample(&done));
+            kind.labels.push(cache::labels(&done.response));
+            kind.notes.push(cache::note(&done.response));
         }
         if matches!(last_bad, Some(Visit::Blocked(_))) {
             break;
         }
     }
-    if v.normal.samples.len() < 3 {
+    if v.normal.timing.samples.len() < 3 {
         return Err(last_bad.unwrap_or(Visit::Failed("The page didn't answer often enough to time it.".into())));
     }
     Ok(v)
@@ -165,23 +178,24 @@ fn sample(f: &Followed) -> Sample {
 
 fn put_timing(f: &mut FactSet, v: Visits, first: &Response) {
     let source = Source::Address;
-    let labels = usual(&v.normal_labels);
-    let mut seen = CacheSeen { labels, cdn: cache::cdn(first), ..Default::default() };
-    if v.uncached.samples.len() >= 3 {
-        let (normal, skip) = (v.normal.middle(Sample::page_ms), v.uncached.middle(Sample::page_ms));
-        seen.skip_failed = usual(&v.uncached_labels).iter().any(|l| l.answer == Answer::Hit);
+    let mut seen = CacheSeen { labels: v.normal.usual(), cdn: cache::cdn(first), ..Default::default() };
+    let skipped = v.uncached.usual();
+    let (normal_visits, uncached) = (v.normal.timing, v.uncached.timing);
+    if uncached.samples.len() >= 3 {
+        let (normal, skip) = (normal_visits.middle(Sample::page_ms), uncached.middle(Sample::page_ms));
+        seen.skip_failed = skipped.iter().any(|l| l.answer == Answer::Hit);
         // Every normal visit has to beat every other one, so chance alone can't look like a cache.
-        let (_, slowest_normal) = v.normal.range(Sample::page_ms);
-        let (fastest_skip, _) = v.uncached.range(Sample::page_ms);
+        let (_, slowest_normal) = normal_visits.range(Sample::page_ms);
+        let (fastest_skip, _) = uncached.range(Sample::page_ms);
         seen.faster = skip > normal * 2.0 && skip - normal > 150.0 && slowest_normal < fastest_skip;
-        f.put(&TIMING_UNCACHED, v.uncached, source);
+        f.put(&TIMING_UNCACHED, uncached, source);
     } else {
         f.miss(&TIMING_UNCACHED, "The site didn't answer visits that skip its cache.");
     }
-    f.put(&WAIT_MS, v.normal.middle(Sample::whole_ms).round(), source);
-    f.put(&SERVER_MS, v.normal.middle(|s| s.server_ms).round(), source);
+    f.put(&WAIT_MS, normal_visits.middle(Sample::whole_ms).round(), source);
+    f.put(&SERVER_MS, normal_visits.middle(|s| s.server_ms).round(), source);
     f.put(&CACHE, seen, source);
-    f.put(&TIMING, v.normal, source);
+    f.put(&TIMING, normal_visits, source);
 }
 
 /// Labels that appear on more than half of the visits.
@@ -271,6 +285,8 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
         i.width.is_none_or(|w| w >= 300) && sizes.get(&i.url).is_some_and(|b| *b >= 20_000 || i.width.is_some())
     });
     f.put(&MAIN_IMAGE_LATE, main.is_some_and(|i| i.late), source);
+    let mut large = parts.images.iter().filter(|i| sizes.get(&i.url).is_some_and(|b| *b > LARGE_IMAGE)).peekable();
+    f.put(&SMALLER_IMAGES, large.peek().is_some() && large.all(|i| i.smaller), source);
 
     if let Some((url, _)) = small {
         let mut times = vec![];

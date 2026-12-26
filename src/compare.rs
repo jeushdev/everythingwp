@@ -251,7 +251,7 @@ fn amount(id: &str, f: &FactSet) -> Option<f64> {
     let files =
         |test: fn(&PageFile) -> bool| f.get(&FILES).map(|v: Vec<PageFile>| v.iter().filter(|x| test(x)).count() as f64);
     match id {
-        "images" => files(|x| x.kind == FileKind::Image && x.bytes > 300 * 1024),
+        "images" => files(|x| x.kind == FileKind::Image && x.bytes > LARGE_IMAGE),
         "compression" => files(|x| x.own && x.could_save.is_some()),
         // Going from no time at all to a short one is a step forward.
         "browser-cache" => f.get(&FILES).map(|v| {

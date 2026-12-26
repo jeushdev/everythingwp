@@ -238,7 +238,6 @@ const CHECKS: [About; 24] = [
 ];
 
 pub const TOTAL: usize = CHECKS.len();
-const LARGE_IMAGE: u64 = 300 * 1024;
 const MB: u64 = 1024 * 1024;
 const DAY: u64 = 86_400;
 
@@ -427,7 +426,7 @@ fn browser_cache(f: &FactSet) -> Option<Out> {
     let kept = if same { format!("only {longest}") } else { format!("{longest} or less") };
     // Hosts write a year as 365 days, 360 days or 12 months of 30 days.
     let under_year = own.iter().filter(|x| x.keep_seconds.unwrap_or(0) < 360 * DAY).count();
-    let how = "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to its files, so visitors still get new ones after an update.";
+    let how = "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to styles and scripts, so visitors still get new ones after an update. Images have none, so upload a changed image under a new name.";
     let all = count(own.len(), "file", "files");
     let out = if !unkept.is_empty() {
         let mut value = format!("Not set on {} of {all}", unkept.len());
@@ -492,7 +491,7 @@ fn page_size(f: &FactSet) -> Option<Out> {
             Group::WorthFixing,
             "Make the page lighter",
             format!(
-                "The page and the files it names add up to {}. People on mobile data feel this the most.",
+                "The page and the files it names add up to {}. People on slow connections feel this the most.",
                 bytes(total)
             ),
             "Start with the largest images, then remove plugins, fonts and embeds the page doesn't need.",
@@ -553,10 +552,15 @@ fn images(f: &FactSet) -> Option<Out> {
                 Group::WorthFixing,
                 &title,
                 format!(
-                    "{} {} of the {} we counted. People on mobile data feel this the most.",
+                    "{} {} of the {} we counted. {}",
                     if n == 1 { "This file is" } else { "These files add up to" },
                     bytes(size),
-                    bytes(total)
+                    bytes(total),
+                    if f.get(&SMALLER_IMAGES) == Some(true) {
+                        "The page also offers smaller versions, so phones may download less than this."
+                    } else {
+                        "People on slow connections feel this the most."
+                    }
                 ),
                 &how,
                 if n > 10 { "Two to four hours" } else { "One to two hours" },

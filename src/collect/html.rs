@@ -32,6 +32,8 @@ pub struct PageImage {
     pub url: Url,
     pub late: bool,
     pub width: Option<u32>,
+    /// The page offers more than one size, so a phone can download a smaller one.
+    pub smaller: bool,
 }
 
 pub fn read(text: &str, page: &Url) -> PageParts {
@@ -108,7 +110,10 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                     || (raw.is_none() && swapped.is_some());
                 let Some(url) = raw.or(swapped).and_then(&link) else { continue };
                 let width = v.attr("width").and_then(|w| w.trim().trim_end_matches("px").parse().ok());
-                parts.images.push(PageImage { url: url.clone(), late, width });
+                let sizes = ["srcset", "data-srcset", "data-lazy-srcset"].iter().find_map(|a| v.attr(a));
+                // Each size is a file followed by its width, such as "a-300.jpg 300w".
+                let smaller = sizes.is_some_and(|s| s.split_whitespace().filter(|w| is_width(w)).count() > 1);
+                parts.images.push(PageImage { url: url.clone(), late, width, smaller });
                 found.push(NamedFile { url, kind: FileKind::Image });
             }
             _ => {
@@ -124,6 +129,11 @@ pub fn read(text: &str, page: &Url) -> PageParts {
     found.truncate(MAX_FILES);
     parts.files = found;
     parts
+}
+
+fn is_width(word: &str) -> bool {
+    let word = word.trim_end_matches(',');
+    word.strip_suffix('w').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn inside_noscript(e: &ElementRef) -> bool {
@@ -161,5 +171,14 @@ mod tests {
         let urls: Vec<_> = p.images.iter().map(|i| i.url.as_str()).collect();
         assert_eq!(urls, ["https://x.test/shop/big.jpg", "https://cdn.test/b.jpg"]);
         assert!(p.images[0].late && p.images[1].late);
+    }
+
+    #[test]
+    fn smaller_sizes_are_seen() {
+        let smaller = |srcset: &str| page(&format!(r#"<img src=a.jpg srcset="{srcset}">"#)).images[0].smaller;
+        assert!(smaller("a.jpg 1600w, a-300.jpg 300w"));
+        assert!(!smaller("a.jpg 1600w"));
+        assert!(!smaller("a.jpg 1x, b.jpg 2x"));
+        assert!(!page("<img src=a.jpg>").images[0].smaller);
     }
 }

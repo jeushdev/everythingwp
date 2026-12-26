@@ -206,6 +206,38 @@ fn plain(kind: Kind, headline: &str, summary: String) -> Verdict {
 }
 
 fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
+    let mut v = weigh(page, facts, today);
+    // The other verdicts already talk about visits that differ, or have no times at all.
+    if !matches!(v.kind, Kind::Unclear | Kind::Blocked | Kind::Failed) {
+        v.summary.extend(rare_slow_visits(&page.facts));
+    }
+    v
+}
+
+/// Middle times hide a visit that was slow by chance, so it gets a sentence of its own.
+fn rare_slow_visits(f: &FactSet) -> Option<String> {
+    let about = |t: &Timing, kind: &str| {
+        let far = (t.middle(Sample::whole_ms) * 2.0).max(1000.0);
+        let slow = t.samples.iter().filter(|s| s.whole_ms() > far).count();
+        let (_, longest) = t.range(Sample::whole_ms);
+        (slow > 0).then(|| {
+            format!(
+                " {} of {} {kind} took {}{}, much longer than the rest. A busy moment on the server can cause that, so test again at another time.",
+                capital(&number_word(slow)),
+                t.samples.len(),
+                if slow > 1 { "up to " } else { "" },
+                seconds_long(longest)
+            )
+        })
+    };
+    let skip_failed = f.get(&CACHE).is_some_and(|c| c.skip_failed);
+    f.get(&TIMING).and_then(|t| about(&t, "normal visits")).or_else(|| {
+        let u = f.get(&TIMING_UNCACHED).filter(|_| !skip_failed)?;
+        about(&u, "visits that skip the cache")
+    })
+}
+
+fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     match &page.visit {
         Visit::Blocked(why) => {
             return plain(
@@ -602,7 +634,7 @@ fn page_itself(f: &FactSet, own: f64, name: &str) -> Verdict {
             Kind::LargeFiles,
             "The server is fast, but the page carries large files",
             format!(
-                "{fast} {what}, which is worth fixing for people on mobile data. File size alone doesn't prove the page feels slow, so we don't call it the cause."
+                "{fast} {what}, which is worth fixing for people on slow connections. File size alone doesn't prove the page feels slow, so we don't call it the cause."
             ),
         );
     }
@@ -787,6 +819,16 @@ mod tests {
         assert_eq!(d.fixes[1].title, "Find out why building a page is slow");
         assert_eq!(d.fixes[1].group, Group::PossibleCause);
         assert_eq!(d.fixes.len(), 2, "the settings are named inside the second fix, not twice");
+    }
+
+    #[test]
+    fn one_very_slow_visit_is_mentioned_but_names_no_cause() {
+        let mut p = page(HOME, 80.0, 500.0, vec![]);
+        p.facts.put(&TIMING_UNCACHED, timing(50.0, 15.0, &[400.0, 420.0, 4235.0, 410.0, 430.0]), A);
+        let d = one(p);
+        assert_eq!(d.kind, Kind::NoSpeedProblem);
+        assert!(d.summary.contains("One of 5 visits that skip the cache took 4.3 seconds"), "{}", d.summary);
+        assert!(!one(page(HOME, 80.0, 500.0, vec![])).summary.contains("longer than the rest"));
     }
 
     #[test]
