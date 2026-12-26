@@ -72,7 +72,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
         let v = e.value();
         match v.name() {
             "script" => {
-                let Some(url) = v.attr("src").and_then(&link) else { continue };
+                let Some(url) = v.attr("src").and_then(link) else { continue };
                 let kind = v.attr("type").unwrap_or("").to_ascii_lowercase();
                 let runs = kind.is_empty() || kind.contains("javascript") || kind == "module";
                 if !runs {
@@ -87,7 +87,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
             "link" => {
                 let rel = v.attr("rel").unwrap_or("").to_ascii_lowercase();
                 let rel: Vec<&str> = rel.split_whitespace().collect();
-                let Some(url) = v.attr("href").and_then(&link) else { continue };
+                let Some(url) = v.attr("href").and_then(link) else { continue };
                 if rel.contains(&"stylesheet") && !rel.contains(&"alternate") {
                     if v.attr("disabled").is_some() {
                         continue;
@@ -108,7 +108,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                 let swapped = ["data-src", "data-lazy-src"].iter().find_map(|a| v.attr(a));
                 let late = v.attr("loading").is_some_and(|l| l.eq_ignore_ascii_case("lazy"))
                     || (raw.is_none() && swapped.is_some());
-                let Some(url) = raw.or(swapped).and_then(&link) else { continue };
+                let Some(url) = raw.or(swapped).and_then(link) else { continue };
                 let width = v.attr("width").and_then(|w| w.trim().trim_end_matches("px").parse().ok());
                 let sizes = ["srcset", "data-srcset", "data-lazy-srcset"].iter().find_map(|a| v.attr(a));
                 // Each size is a file followed by its width, such as "a-300.jpg 300w".
@@ -117,7 +117,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                 found.push(NamedFile { url, kind: FileKind::Image });
             }
             _ => {
-                if let Some(url) = v.attr("poster").and_then(&link) {
+                if let Some(url) = v.attr("poster").and_then(link) {
                     found.push(NamedFile { url, kind: FileKind::Image });
                 }
             }

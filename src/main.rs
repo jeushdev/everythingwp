@@ -16,7 +16,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Audit a website, or up to five of its pages
-    Audit(app::audit::Args),
+    Audit(Box<app::audit::Args>),
     /// Collect facts with a WordPress application password. Run this yourself
     Login(app::login::Args),
     /// Save or delete a Google key for the speed test. Run this yourself
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         _ => false,
     };
     let outcome = match cli.command {
-        Some(Command::Audit(a)) => app::audit::run(a),
+        Some(Command::Audit(a)) => app::audit::run(*a),
         Some(Command::Login(a)) => app::login::run(a),
         Some(Command::Key { command }) => app::login::run_key(command),
         Some(Command::Compare(a)) => app::saved::run_compare(a),
