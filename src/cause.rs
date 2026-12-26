@@ -242,38 +242,60 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     v
 }
 
-/// The first visit that skipped the cache, when it was far slower than the ones after it.
+/// Longer than this is far from the middle.
+fn far(middle: f64) -> f64 {
+    (middle * 2.0).max(1000.0)
+}
+
+/// Times of the visits that skipped the cache, in order. The slow ones at the start come first.
+fn slow_start(f: &FactSet) -> Option<(Vec<f64>, Vec<f64>, f64)> {
+    let u = f.uncached()?;
+    let middle = u.middle(Sample::page_ms);
+    let mut start: Vec<f64> = f.get(&FIRST_BUILD).iter().chain(&u.samples).map(Sample::page_ms).collect();
+    let later = start.split_off(start.iter().take_while(|ms| **ms > far(middle)).count());
+    Some((start, later, middle))
+}
+
+/// The first visits that skipped the cache, when they were far slower than the ones after them.
 fn first_build(f: &FactSet) -> Option<String> {
-    let first = f.get(&FIRST_BUILD)?.page_ms();
-    let after = f.uncached()?.middle(Sample::page_ms);
-    (first > (after * 2.0).max(1000.0)).then(|| {
-        format!(
-            " The first visit that skipped the cache took {}, and the ones after it about {}. We measured that but can't tell why, so see if it happens again in the next audit.",
-            seconds_long(first),
-            seconds_long(after)
-        )
-    })
+    let (start, _, middle) = slow_start(f)?;
+    let times: Vec<String> = start.iter().map(|ms| seconds(*ms).trim_end_matches(" s").to_string()).collect();
+    let (who, it) = match start.len() {
+        0 => return None,
+        1 => ("visit".to_string(), "it happens"),
+        n => (format!("{} visits", number_word(n)), "they happen"),
+    };
+    Some(format!(
+        " The first {who} that skipped the cache took {} seconds, and most later ones about {}. We measured that but can't tell why, so see if {it} again in the next audit.",
+        list(&times),
+        seconds_long(middle)
+    ))
 }
 
 /// Middle times hide a visit that was slow by chance, so it gets a sentence of its own.
 fn rare_slow_visits(f: &FactSet) -> Option<String> {
-    let about = |t: &Timing, kind: &str| {
-        let far = (t.middle(Sample::whole_ms) * 2.0).max(1000.0);
-        let slow = t.samples.iter().filter(|s| s.whole_ms() > far).count();
-        let (_, longest) = t.range(Sample::whole_ms);
+    let about = |times: Vec<f64>, middle: f64, kind: &str| {
+        let slow = times.iter().filter(|ms| **ms > far(middle)).count();
+        let longest = times.iter().copied().fold(0.0, f64::max);
         (slow > 0).then(|| {
             format!(
                 " {} of {} {kind} took {}{}, much longer than the rest. A busy moment on the server can cause that, so test again at another time.",
                 capital(&number_word(slow)),
-                t.samples.len(),
+                times.len(),
                 if slow > 1 { "up to " } else { "" },
                 seconds_long(longest)
             )
         })
     };
     f.get(&TIMING)
-        .and_then(|t| about(&t, "normal visits"))
-        .or_else(|| about(&f.uncached()?, "visits that skip the cache"))
+        .and_then(|t| {
+            about(t.samples.iter().map(Sample::whole_ms).collect(), t.middle(Sample::whole_ms), "normal visits")
+        })
+        .or_else(|| {
+            let (start, later, middle) = slow_start(f)?;
+            let kind = if start.is_empty() { "visits that skip the cache" } else { "later visits that skip the cache" };
+            about(later, middle, kind)
+        })
 }
 
 fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
@@ -908,12 +930,27 @@ mod tests {
         let d = audit(4667.8, &[588.3, 598.6, 656.1, 610.5]);
         assert_eq!((d.kind, d.fixes.len()), (Kind::NoSpeedProblem, 0));
         assert!(d.summary.contains("and 0.6 seconds or less is good. That's too close"), "{}", d.summary);
-        assert!(d.summary.contains("The first visit that skipped the cache took 4.7 seconds"), "{}", d.summary);
+        assert!(
+            d.summary.contains("The first visit that skipped the cache took 4.7 seconds, and most later ones"),
+            "{}",
+            d.summary
+        );
         assert_eq!(audit(4954.0, &[766.0, 771.0, 597.0, 578.0]).kind, Kind::NoSpeedProblem);
         assert_eq!(audit(600.0, &[766.0, 771.0, 760.0, 590.0, 580.0]).kind, Kind::NoSpeedProblem, "only three of five");
         let d = audit(910.0, &[900.0; 5]);
         assert_eq!(d.kind, Kind::SlowUncached);
         assert!(!d.summary.contains("The first visit that"));
+    }
+
+    #[test]
+    fn slow_visits_at_the_start_are_told_together() {
+        let mut p = page(HOME, 80.0, 600.0, vec![label(Layer::Hosting, Answer::Hit)]);
+        let later = [2505.0, 956.0, 721.0, 741.0, 689.0, 721.0, 704.0, 652.0, 663.0, 734.0, 615.0];
+        p.facts.put(&FIRST_BUILD, timing(80.0, 30.0, &[2054.0]).samples[0], A);
+        p.facts.put(&TIMING_UNCACHED, timing(80.0, 30.0, &later), A);
+        let s = one(p).summary;
+        assert!(s.contains("The first two visits that skipped the cache took 2.1 and 2.6 seconds, and most"), "{s}");
+        assert!(!s.contains("busy moment on the server"), "{s}");
     }
 
     #[test]

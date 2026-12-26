@@ -2,7 +2,7 @@
 
 use super::{not_checked, status_word, tally_sentence};
 use crate::audit::Audit;
-use crate::cause::{Kind, SERVER_LIMIT, against};
+use crate::cause::{Kind, SERVER_LIMIT, WAIT_LIMIT, against};
 use crate::checks::{Area, CheckResult, Status};
 use crate::config::{self, Brand};
 use crate::facts::*;
@@ -133,7 +133,7 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
     let most = whole.max(skip.unwrap_or(0.0)).max(800.0);
     let bar = |name: &str, ms: f64, goal: bool| {
         html! { div.row {
-            div { span { (name) } span { (seconds_long(ms)) } }
+            div { span { (name) } span { (if goal { seconds_long(ms) } else { against(ms, WAIT_LIMIT) }) } }
             div class=(if goal { "track goal" } else { "track" }) aria-hidden="true" { i style=(format!("width:{:.1}%", ms / most * 100.0)) {} }
         } }
     };
