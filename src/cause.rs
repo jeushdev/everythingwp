@@ -97,6 +97,10 @@ pub fn slow(whole: f64, server: f64) -> bool {
     whole > WAIT_LIMIT || server > SERVER_LIMIT
 }
 
+/// How far past a limit the visits that skip the cache must be. Most visitors never see these
+/// times, and they move by a tenth or so from one audit to the next.
+const CLEARLY: f64 = 1.25;
+
 pub fn diagnose(facts: &Facts, results: &[CheckResult], today: Date) -> Diagnosis {
     let verdicts: Vec<Verdict> = facts.pages.iter().map(|p| judge(p, facts, today)).collect();
     let mut page = 0;
@@ -166,7 +170,7 @@ fn images_are_the_weight(f: &FactSet) -> bool {
 }
 
 /// A time next to its limit. Two decimals when one would make them look the same.
-fn against(ms: f64, limit: f64) -> String {
+pub fn against(ms: f64, limit: f64) -> String {
     if seconds(ms) == seconds(limit) { format!("{:.2} seconds", (ms / 10.0).ceil() / 100.0) } else { seconds_long(ms) }
 }
 
@@ -220,6 +224,13 @@ fn rare_slow_visits(f: &FactSet) -> Option<String> {
         let far = (t.middle(Sample::whole_ms) * 2.0).max(1000.0);
         let slow = t.samples.iter().filter(|s| s.whole_ms() > far).count();
         let (_, longest) = t.range(Sample::whole_ms);
+        if slow == 1 && t.samples[0].whole_ms() > far {
+            return Some(format!(
+                " The first of {} {kind} took {}, much longer than the rest. If that happens in every audit, pages may be slow to open after a quiet spell.",
+                t.samples.len(),
+                seconds_long(longest)
+            ));
+        }
         (slow > 0).then(|| {
             format!(
                 " {} of {} {kind} took {}{}, much longer than the rest. A busy moment on the server can cause that, so test again at another time.",
@@ -230,11 +241,9 @@ fn rare_slow_visits(f: &FactSet) -> Option<String> {
             )
         })
     };
-    let skip_failed = f.get(&CACHE).is_some_and(|c| c.skip_failed);
-    f.get(&TIMING).and_then(|t| about(&t, "normal visits")).or_else(|| {
-        let u = f.get(&TIMING_UNCACHED).filter(|_| !skip_failed)?;
-        about(&u, "visits that skip the cache")
-    })
+    f.get(&TIMING)
+        .and_then(|t| about(&t, "normal visits"))
+        .or_else(|| about(&f.uncached()?, "visits that skip the cache"))
 }
 
 fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
@@ -348,11 +357,31 @@ fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     }
     // The normal visit is fast. Is WordPress slow whenever the cache doesn't help?
     let seen = f.get(&CACHE).unwrap_or_default();
-    if let Some(u) = f.get(&TIMING_UNCACHED).filter(|_| !seen.skip_failed) {
+    if let Some(u) = f.uncached() {
         let (u_own, u_server) = (u.middle(Sample::page_ms), u.middle(|s| s.server_ms));
-        if slow(u_own, u_server) && u_own > own * 1.5 && !varies(&u) {
+        let clearly = slow(u_own / CLEARLY, u_server / CLEARLY);
+        if !clearly && slow(u_own, u_server) && u_own > own * 1.5 && !varies(&u) {
+            let mut v = page_itself(f, own, &name);
+            let (what, ms, limit) = if u_server > SERVER_LIMIT {
+                ("the server takes", u_server, SERVER_LIMIT)
+            } else {
+                ("the wait is", u_own, WAIT_LIMIT)
+            };
+            v.summary.push_str(&format!(
+                " When no stored copy is used, {what} {}, and {} seconds or less is good. That's too close to the limit to call it a problem.",
+                against(ms, limit),
+                limit / 1000.0
+            ));
+            return v;
+        }
+        if clearly && u_own > own * 1.5 && !varies(&u) {
             let (reasons, underneath) = find_out_why(f, facts, today, u_own, true);
             let sure = if seen.hit().is_some() { Sure::Likely } else { Sure::Possible };
+            let limit = if u_own > WAIT_LIMIT {
+                "0.8 seconds or less is good.".to_string()
+            } else {
+                format!("The server's part of that is {}, and 0.6 seconds or less is good.", seconds_long(u_server))
+            };
             return Verdict {
                 kind: Kind::SlowUncached,
                 sure: Some(sure),
@@ -363,14 +392,14 @@ fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
                 },
                 summary: if seen.hit().is_some() {
                     format!(
-                        "A stored copy of the {name} arrives in {}. When {} has to build it, visitors wait {}. That affects shopping carts, logged-in people and the first visit after a change.",
+                        "A stored copy of the {name} arrives in {}. When {} has to build it, visitors wait {}. {limit} That can affect shopping carts, logged-in people and the first visit after a change.",
                         seconds_long(own),
                         builder(f, facts),
                         seconds_long(u_own)
                     )
                 } else {
                     format!(
-                        "The {name} normally arrives in {}. With an extra tag that makes most caches step aside, it takes {}. The site doesn't say it uses a cache, so the difference in time is our only evidence. If we're right, shopping carts, logged-in people and the first visit after a change get the slow page.",
+                        "The {name} normally arrives in {}. With an extra tag that makes most caches step aside, it takes {}. {limit} The site doesn't say it uses a cache, so the difference in time is our only evidence. If we're right, shopping carts, logged-in people and the first visit after a change can get the slow page.",
                         seconds_long(own),
                         seconds_long(u_own)
                     )
@@ -450,7 +479,7 @@ fn slow_server(f: &FactSet, facts: &Facts, t: &Timing, name: &str, wait: &str, t
     let who = builder(f, facts);
     // Just over the server's limit alone is weaker evidence than a wait people notice.
     let sure = if t.middle(Sample::whole_ms) > WAIT_LIMIT { Sure::Likely } else { Sure::Possible };
-    let u = f.get(&TIMING_UNCACHED).filter(|_| !seen.skip_failed);
+    let u = f.uncached();
     let u_own = u.as_ref().map(|u| u.middle(Sample::page_ms));
     let u_slow = u.as_ref().is_none_or(|u| slow(u.middle(Sample::page_ms), u.middle(|s| s.server_ms)));
 
@@ -600,9 +629,9 @@ fn find_out_why(f: &FactSet, facts: &Facts, today: Date, takes: f64, cached: boo
     let looked_inside = s.source(&PHP_VERSION).is_some_and(|x| x >= Source::Dashboard);
     let mut why = format!("When no cache helps, the page takes {}.", seconds_long(takes));
     why.push_str(if cached {
-        " Most visitors don't notice, but carts and logged-in pages do."
+        " Most visitors don't notice, but carts and logged-in pages can be this slow."
     } else {
-        " Caching hides this from most visitors, but carts and logged-in pages stay slow."
+        " Caching hides this from most visitors, but carts and logged-in pages can stay slow."
     });
     if measured {
         why.push_str(&format!(" What we found that could explain it: {}.", list(&reasons)));
@@ -829,6 +858,23 @@ mod tests {
         assert_eq!(d.kind, Kind::NoSpeedProblem);
         assert!(d.summary.contains("One of 5 visits that skip the cache took 4.3 seconds"), "{}", d.summary);
         assert!(!one(page(HOME, 80.0, 500.0, vec![])).summary.contains("longer than the rest"));
+    }
+
+    #[test]
+    fn building_a_page_right_at_the_limit_is_not_called_slow() {
+        // Three audits of one real site gave middle answers of 588, 611 and 630 ms.
+        let audit = |server: &[f64]| {
+            let mut p = page(HOME, 80.0, 600.0, vec![label(Layer::Hosting, Answer::Hit)]);
+            p.facts.put(&TIMING_UNCACHED, timing(80.0, 30.0, server), A);
+            one(p)
+        };
+        let d = audit(&[4667.8, 588.3, 598.6, 656.1, 610.5]);
+        assert_eq!((d.kind, d.fixes.len()), (Kind::NoSpeedProblem, 0));
+        assert!(d.summary.contains("the server takes 0.62 seconds, and 0.6 seconds or less is good"), "{}", d.summary);
+        assert!(d.summary.contains("The first of 5 visits that skip the cache took 4.7 seconds"), "{}", d.summary);
+        assert_eq!(audit(&[588.1; 5]).kind, Kind::NoSpeedProblem);
+        assert_eq!(audit(&[629.7; 5]).kind, Kind::NoSpeedProblem);
+        assert_eq!(audit(&[900.0; 5]).kind, Kind::SlowUncached);
     }
 
     #[test]

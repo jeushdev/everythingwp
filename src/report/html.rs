@@ -2,7 +2,7 @@
 
 use super::{not_checked, status_word, tally_sentence};
 use crate::audit::Audit;
-use crate::cause::Kind;
+use crate::cause::{Kind, SERVER_LIMIT, against};
 use crate::checks::{Area, CheckResult, Status};
 use crate::config::{self, Brand};
 use crate::facts::*;
@@ -128,7 +128,8 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
         } };
     };
     let whole = t.middle(Sample::whole_ms);
-    let skip = page.facts.get(&TIMING_UNCACHED).map(|t| t.middle(Sample::page_ms));
+    let skipped = page.facts.uncached();
+    let skip = skipped.as_ref().map(|t| t.middle(Sample::page_ms));
     let most = whole.max(skip.unwrap_or(0.0)).max(800.0);
     let bar = |name: &str, ms: f64, goal: bool| {
         html! { div.row {
@@ -149,6 +150,7 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
                 @if seconds(low) == seconds(high) { "all took about " (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
                 ". Connecting took " (seconds_long(connect))
                 " and the server’s own answer took " (seconds_long(t.middle(|s| s.server_ms))) "; 0.6 seconds or less is good for that part."
+                @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) "." }
                 @if a.proxied { " The visits went through a proxy, so connection times are not reliable." }
             }
         }

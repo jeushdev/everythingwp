@@ -337,6 +337,11 @@ pub struct FactSet {
 }
 
 impl FactSet {
+    /// Visits that skipped the cache, unless the cache answered them anyway.
+    pub fn uncached(&self) -> Option<Timing> {
+        self.get(&TIMING_UNCACHED).filter(|_| !self.get(&CACHE).is_some_and(|c| c.skip_failed))
+    }
+
     pub fn put<T: Serialize>(&mut self, key: &Key<T>, value: T, source: Source) {
         if self.facts.get(key.id).is_some_and(|f| f.source > source) {
             return;

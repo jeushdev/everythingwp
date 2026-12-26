@@ -84,8 +84,7 @@ pub fn summary(a: &Audit) -> String {
         match p.facts.get(&TIMING) {
             Some(t) => {
                 let (low, high) = t.range(Sample::whole_ms);
-                let skip =
-                    p.facts.get(&TIMING_UNCACHED).map_or("not measured".into(), |t| seconds(t.middle(Sample::page_ms)));
+                let skip = p.facts.uncached().map_or("not measured".into(), |t| seconds(t.middle(Sample::page_ms)));
                 let _ = writeln!(
                     s,
                     "- {name}: normal visit {} (from {} to {}), skipping the cache {skip}",

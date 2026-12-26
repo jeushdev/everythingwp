@@ -163,9 +163,12 @@ pub fn compare(a: &Audit, b: &Audit) -> Result<Comparison, String> {
         }
         let (p, q) = (&a.facts.pages[*i], &b.facts.pages[*j]);
         let page = b.page_label(*j);
-        for (what, k, own) in [("Normal visit", &TIMING, false), ("Visit that skips any cache", &TIMING_UNCACHED, true)]
-        {
-            if let (Some(x), Some(y)) = (p.facts.get(k), q.facts.get(k)) {
+        let visits = [
+            ("Normal visit", p.facts.get(&TIMING), q.facts.get(&TIMING), false),
+            ("Visit that skips any cache", p.facts.uncached(), q.facts.uncached(), true),
+        ];
+        for (what, before, after, own) in visits {
+            if let (Some(x), Some(y)) = (before, after) {
                 speed.push(timing(&x, &y, own, page.clone(), what));
             }
         }
