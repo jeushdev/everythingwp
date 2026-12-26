@@ -106,7 +106,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
                 p { (tally_sentence(a)) }
                 (results(a, version))
                 @if a.facts.pages.iter().any(|p| p.facts.get(&FILES).is_some()) {
-                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view." }
+                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view. Fonts and other files that styles or scripts load aren’t counted, so the real total can be larger." }
                 }
                 (compared(a))
             }
@@ -330,7 +330,7 @@ fn missing(a: &Audit) -> Markup {
                 li { strong { (names.join(", ")) "." } " " (g.why) }
             }
             @if a.facts.pages.iter().all(|p| p.facts.get(&GOOGLE).is_none()) {
-                li { strong { "Image sizes on screen, and files that scripts load later." } " We download files without running the page, so only Google’s speed test can show these." }
+                li { strong { "Image sizes on screen, and files that scripts load later." } " We download files without running the page, so Google’s speed test or a browser’s own tools are needed for these." }
             }
             @for w in &a.warnings { li { (w) } }
         }

@@ -2,6 +2,7 @@
 
 /// The screen images are chosen for. Google's own test uses a phone of this width.
 const WIDTH: f64 = 412.0;
+const HEIGHT: f64 = 823.0;
 const SHARPNESS: f64 = 2.625;
 /// How reports name that screen.
 pub const SCREEN: &str = "a phone 412 pixels wide with a sharp (2.625x) screen";
@@ -12,8 +13,8 @@ const HIDDEN: &[&str] = &["elementor-hidden-mobile", "elementor-hidden-phone", "
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub address: String,
-    /// The page leaves the size to its styles, which aren't read here. The phone may take a
-    /// smaller file than this one, but not a larger one.
+    /// The page leaves the size to its styles, which aren't read here, so this is an estimate.
+    /// The phone usually takes this file or a smaller one.
     pub unsure: bool,
 }
 
@@ -139,6 +140,7 @@ fn length(text: &str) -> Option<f64> {
     let number = |unit: &str| text.strip_suffix(unit).and_then(|n| n.parse::<f64>().ok());
     let px = number("px")
         .or_else(|| number("vw").map(|n| n * WIDTH / 100.0))
+        .or_else(|| ["dvh", "svh", "lvh", "vh"].iter().find_map(|u| number(u)).map(|n| n * HEIGHT / 100.0))
         .or_else(|| number("rem").or_else(|| number("em")).map(|n| n * 16.0))?;
     (px.is_finite() && px >= 0.0).then_some(px)
 }
@@ -159,6 +161,8 @@ pub fn media_matches(media: &str) -> Option<bool> {
                 |(name, value)| match name.trim() {
                     "max-width" => Some(WIDTH <= length(value.trim())?),
                     "min-width" => Some(WIDTH >= length(value.trim())?),
+                    "max-aspect-ratio" => Some(WIDTH / HEIGHT <= ratio(value)?),
+                    "min-aspect-ratio" => Some(WIDTH / HEIGHT >= ratio(value)?),
                     "orientation" => Some(value.trim() == "portrait"),
                     _ => None,
                 },
@@ -171,6 +175,13 @@ pub fn media_matches(media: &str) -> Option<bool> {
         }
     }
     all
+}
+
+/// A shape such as "3/2", or a plain number.
+fn ratio(text: &str) -> Option<f64> {
+    let (w, h) = text.split_once('/').unwrap_or((text, "1"));
+    let shape = w.trim().parse::<f64>().ok()? / h.trim().parse::<f64>().ok()?;
+    (shape.is_finite() && shape >= 0.0).then_some(shape)
 }
 
 pub fn hides_on_phones(class: &str) -> bool {
@@ -195,6 +206,9 @@ mod tests {
         assert_eq!(pick("big.jpg", set, Some("(min-width: 800px) 150px, 1200px")), ("big.jpg".into(), false));
         assert_eq!(pick("big.jpg", set, Some("calc(100vw - 32px)")), ("mid.jpg".into(), false));
         assert_eq!(pick("big.jpg", "big.jpg 2000w, near.jpg 1080w", None), ("big.jpg".into(), false));
+        let tall = "(max-aspect-ratio: 3/2) 150vh, 100vw";
+        assert_eq!(pick("big.jpg", set, Some(tall)), ("big.jpg".into(), false));
+        assert_eq!(pick("big.jpg", set, Some("(min-aspect-ratio: 3/2) 100vw, 18vh")), ("small.jpg".into(), false));
         assert_eq!(pick("1x.jpg", "2x.jpg 2x, 3x.jpg 3x", None), ("3x.jpg".into(), false));
         assert_eq!(pick("only.jpg", "", None), ("only.jpg".into(), false));
     }

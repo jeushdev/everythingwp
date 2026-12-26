@@ -67,10 +67,14 @@ pub fn short_tally(a: &Audit) -> String {
     let missed = t.total.saturating_sub(t.ran);
     match missed {
         0 => format!("All {} checks ran.", t.total),
-        n => format!(
-            "This is based on {} of our {} checks. The other {n} need more access to the site, and are listed under “What we didn’t check”.",
-            t.ran, t.total
-        ),
+        n => {
+            let google = a.results.iter().any(|r| r.unlock.contains(&Access::GoogleKey));
+            let need = if google { "more access to the site or a free Google key" } else { "more access to the site" };
+            format!(
+                "This is based on {} of our {} checks. The other {n} need {need}, and are listed under “What we didn’t check”.",
+                t.ran, t.total
+            )
+        }
     }
 }
 

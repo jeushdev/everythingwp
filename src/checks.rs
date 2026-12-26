@@ -472,10 +472,11 @@ fn page_size(f: &FactSet) -> Option<Out> {
     let total = f.get(&PAGE_BYTES)?;
     let skipped = f.get(&FILES_SKIPPED).unwrap_or(0) as usize;
     let certain = certain_bytes(f)?;
-    let mut value = if certain < total { format!("Up to {}", bytes(total)) } else { bytes(total) };
+    let mut value = if certain < total { format!("About {}", bytes(total)) } else { bytes(total) };
     if skipped > 0 {
         value.push_str(&format!(", without {} we couldn't measure", count(skipped, "file", "files")));
     }
+    value.push_str(", not counting fonts that styles load");
     let cut = f.get(&PAGE_CUT) == Some(true);
     if cut {
         value = format!("Over {}. The page itself was too long to read to the end", bytes(total));
@@ -509,7 +510,7 @@ fn page_size(f: &FactSet) -> Option<Out> {
     };
     Some(
         out.note(format!(
-            "Images are the ones {} would download, including those further down the page. Files that scripts and styles load later aren't included. Google's speed test counts those.",
+            "Images are the ones {} would download, including those further down the page. Fonts and other files that scripts and styles load aren't included. Google's speed test counts those.",
             images::SCREEN
         ))
         .from(f, &PAGE_BYTES),
@@ -538,7 +539,10 @@ pub fn certain_bytes(f: &FactSet) -> Option<u64> {
 
 fn image_files(f: &FactSet) -> Option<Out> {
     let (large, size) = large_images(f)?;
-    let (maybe, most) = count_large(&f.get(&FILES)?, true);
+    let files = f.get(&FILES)?;
+    let (maybe, most) = count_large(&files, true);
+    let shown = files.iter().filter(|x| x.kind == FileKind::Image).count();
+    let guessed = files.iter().filter(|x| x.kind == FileKind::Image && x.unsure).count();
     let late = f.get(&MAIN_IMAGE_LATE).unwrap_or(false);
     let late_how = "Turn off lazy loading for the first large image on the page. Caching and image plugins usually have a setting to leave out the first images.";
     let out = match (large, late) {
@@ -548,6 +552,13 @@ fn image_files(f: &FactSet) -> Option<Out> {
                 "Can't tell. {} may be large, up to {}, but the page doesn't say what size a phone needs",
                 capital(&count(maybe, "image", "images")),
                 bytes(most)
+            ),
+        ),
+        (0, false) if guessed > 0 => Out::new(
+            Status::Good,
+            format!(
+                "No large files. {guessed} of {} measured by estimate, because the page doesn't say how large they are on a phone",
+                count(shown, "image", "images")
             ),
         ),
         (0, false) => Out::new(Status::Good, "No large files"),
@@ -1273,10 +1284,12 @@ mod tests {
         let mb = 1024 * 1024;
         let (images, said, page, size, fix) = judge(vec![photo(true, 6 * mb)]);
         assert_eq!((images, page, fix), (Status::Info, Status::Info, false), "{said}");
-        assert!(said.starts_with("Can't tell") && size.starts_with("Up to 6"), "{said}, {size}");
+        assert!(said.starts_with("Can't tell") && size.starts_with("About 6"), "{said}, {size}");
+        let (images, said, ..) = judge(vec![photo(true, 9000), photo(false, 9000)]);
+        assert!(images == Status::Good && said.contains("1 of 2 images measured by estimate"), "{said}");
         let (images, said, page, size, fix) = judge(vec![photo(true, 2 * mb), photo(false, 6 * mb)]);
         assert_eq!((images, page, fix), (Status::Problem, Status::Problem, true));
-        assert!(said.starts_with("1 large file, 6") && size.starts_with("Up to 8"), "{said}, {size}");
+        assert!(said.starts_with("1 large file, 6") && size.starts_with("About 8"), "{said}, {size}");
     }
 
     #[test]
