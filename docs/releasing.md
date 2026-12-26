@@ -9,7 +9,7 @@ publishes it.
 2. If the repository isn't at `github.com/jeushdev/everythingwp`, change the address in
    `Cargo.toml`, `README.md`, `docs/guide.md` and `.github/ISSUE_TEMPLATE/config.yml`.
 3. In the repository's settings, switch on *Private vulnerability reporting* under *Security*.
-4. Wait until the *Tests* workflow passes on all three systems. It has never run before.
+4. Wait until the *Tests* workflow passes on all three systems.
 5. Practise. Push a tag that ends in `-rc.1`, as in step 3 below, and try the draft's Windows
    file on a real computer. Delete the draft and the tag afterwards. Don't practise on
    crates.io, because a version there can never be replaced.
