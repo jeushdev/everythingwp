@@ -1,5 +1,6 @@
 //! Checks read facts and give a result. They never touch the network.
 
+use crate::cause::{self, SERVER_LIMIT, WAIT_LIMIT};
 use crate::collect::images;
 use crate::facts::*;
 use crate::text::{bytes, count, duration, seconds, version_parts};
@@ -137,7 +138,9 @@ const CHECKS: [About; 24] = [
         "server-response",
         Page,
         "Server response",
-        Some("0.8 s for the whole wait, 0.6 s for the server's own answer (Google)"),
+        Some(
+            "0.8 s for the whole wait, 0.6 s for the server's own answer (Google). 1.8 s until the whole page has arrived (ours)"
+        ),
         &[]
     ),
     about!(
@@ -294,15 +297,16 @@ fn result(id: &str, page: Option<usize>, out: Option<Out>, why_not: impl FnOnce(
 pub fn run(facts: &Facts, today: Date) -> Vec<CheckResult> {
     let mut all = vec![];
     for (i, page) in facts.pages.iter().enumerate() {
-        page_checks(page, &facts.site, i, &mut all);
+        page_checks(page, facts, i, &mut all);
     }
     site_checks(&facts.site, today, &mut all);
     all.extend(security(&facts.site));
     all
 }
 
-fn page_checks(page: &PageFacts, site: &FactSet, i: usize, all: &mut Vec<CheckResult>) {
+fn page_checks(page: &PageFacts, facts: &Facts, i: usize, all: &mut Vec<CheckResult>) {
     let f = &page.facts;
+    let wordpress = facts.wordpress();
     let why = |id: &'static str| {
         move || match (&page.visit, id) {
             (_, "google-score") => f.why_missing(&GOOGLE).unwrap_or("Needs a free Google key.").to_string(),
@@ -313,12 +317,12 @@ fn page_checks(page: &PageFacts, site: &FactSet, i: usize, all: &mut Vec<CheckRe
     };
     let mut add = |id: &'static str, out: Option<Out>| all.push(result(id, Some(i), out, why(id)));
     add("server-response", server_response(f));
-    add("page-cache", page_cache(f, site));
-    add("compression", compression(f));
-    add("browser-cache", browser_cache(f));
+    add("page-cache", page_cache(f, &facts.site));
+    add("compression", compression(f, wordpress));
+    add("browser-cache", browser_cache(f, wordpress));
     add("page-size", page_size(f));
     add("images", image_files(f));
-    add("blocking-files", blocking(f));
+    add("blocking-files", blocking(f, wordpress));
     add("redirects", redirects(f));
     add("google-score", google(f));
 }
@@ -328,17 +332,22 @@ fn server_response(f: &FactSet) -> Option<Out> {
     let whole = t.middle(Sample::whole_ms);
     let server = t.middle(|s| s.server_ms);
     let (low, high) = t.range(Sample::whole_ms);
-    let slow = whole > 800.0 || server > 600.0;
+    let late = cause::arrives_slowly(&t);
+    let slow = whole > WAIT_LIMIT || server > SERVER_LIMIT || late;
     let note = format!(
-        "Middle of {} visits, which ranged from {} to {}. Redirects took {}, connecting {}, and the server's own answer {}.",
+        "Middle of {} visits, which ranged from {} to {}. Redirects took {}, connecting {}, the server's own answer {}, and the rest of the page {}.",
         t.samples.len(),
         seconds(low),
         seconds(high),
         seconds(t.middle(|s| s.redirect_ms)),
         seconds(t.middle(|s| s.connect_ms)),
-        seconds(server)
+        seconds(server),
+        seconds(t.middle(|s| s.body_ms))
     );
-    let value = format!("{} whole wait, {} of it the server's own answer", seconds(whole), seconds(server));
+    let mut value = format!("{} whole wait, {} of it the server's own answer", seconds(whole), seconds(server));
+    if late {
+        value.push_str(&format!(". The end of the page arrives after {}", seconds(t.middle(Sample::arrival_ms))));
+    }
     Some(Out::new(if slow { Status::Problem } else { Status::Good }, value).note(note).from(f, &TIMING))
 }
 
@@ -362,8 +371,7 @@ fn page_cache(f: &FactSet, site: &FactSet) -> Option<Out> {
     } else if c.faster {
         Out::new(Status::Good, "Working. Normal visits are clearly faster than ones that skip the cache")
     } else {
-        let slow =
-            f.get(&TIMING).is_some_and(|t| t.middle(Sample::page_ms) > 800.0 || t.middle(|s| s.server_ms) > 600.0);
+        let slow = f.get(&TIMING).is_some_and(|t| cause::is_slow(&t));
         let there = c.labels.iter().find(|l| l.layer == Layer::Hosting).or(c.labels.first());
         let mut value = match there {
             Some(l) => format!("{} has a cache, but it didn't store this page", capital(&l.name)),
@@ -382,7 +390,7 @@ pub fn capital(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
 }
 
-fn compression(f: &FactSet) -> Option<Out> {
+fn compression(f: &FactSet, wordpress: bool) -> Option<Out> {
     let files: Vec<PageFile> = f.get(&FILES)?;
     let own: Vec<&PageFile> = files.iter().filter(|x| x.own && x.could_save.is_some()).collect();
     if own.is_empty() {
@@ -396,7 +404,11 @@ fn compression(f: &FactSet) -> Option<Out> {
                 Group::WorthFixing,
                 "Turn on compression",
                 format!("Text files are sent at full size. Compressing them would save {} on a first visit.", bytes(saved)),
-                "Most hosting panels have a setting for this, often called Gzip or Brotli. Many caching plugins can turn it on too.",
+                if wordpress {
+                    "Most hosting panels have a setting for this, often called Gzip or Brotli. Many caching plugins can turn it on too."
+                } else {
+                    "Most hosting panels have a setting for this, often called Gzip or Brotli."
+                },
                 "Under an hour",
             ))
             .from(f, &FILES),
@@ -414,7 +426,7 @@ pub fn poorly_kept(files: &[PageFile]) -> (Vec<&PageFile>, Vec<&PageFile>) {
         .partition(|x| x.keep_seconds.unwrap_or(0) == 0)
 }
 
-fn browser_cache(f: &FactSet) -> Option<Out> {
+fn browser_cache(f: &FactSet, wordpress: bool) -> Option<Out> {
     let files: Vec<PageFile> = f.get(&FILES)?;
     let own: Vec<&PageFile> =
         files.iter().filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other)).collect();
@@ -427,7 +439,11 @@ fn browser_cache(f: &FactSet) -> Option<Out> {
     let kept = if same { format!("only {longest}") } else { format!("{longest} or less") };
     // Hosts write a year as 365 days, 360 days or 12 months of 30 days.
     let under_year = own.iter().filter(|x| x.keep_seconds.unwrap_or(0) < 360 * DAY).count();
-    let how = "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to styles and scripts, so visitors still get new ones after an update. Images have none, so upload a changed image under a new name.";
+    let how = if wordpress {
+        "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most caching plugins and hosting panels can do this. WordPress adds a version number to styles and scripts, so visitors still get new ones after an update. Images have none, so upload a changed image under a new name."
+    } else {
+        "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most hosting panels can do this. Give a changed file a new name or a version number in its address, so visitors still get the new one."
+    };
     let all = count(own.len(), "file", "files");
     let out = if !unkept.is_empty() {
         let mut value = format!("Not set on {} of {all}", unkept.len());
@@ -497,7 +513,7 @@ fn page_size(f: &FactSet) -> Option<Out> {
                 "The page and the files it names add up to {}. People on slow connections feel this the most.",
                 bytes(certain)
             ),
-            "Start with the largest images, then remove plugins, fonts and embeds the page doesn't need.",
+            "Start with the largest images, then remove scripts, fonts and embeds the page doesn't need.",
             "Two to four hours",
         ))
     } else if total > 1600 * 1024 {
@@ -604,7 +620,16 @@ pub fn number_word(n: usize) -> String {
     WORDS.get(n).map_or_else(|| n.to_string(), |w| (*w).into())
 }
 
-fn blocking(f: &FactSet) -> Option<Out> {
+/// How to stop files from blocking the page. The cause rules give the same advice.
+pub fn unblock_how(wordpress: bool) -> &'static str {
+    if wordpress {
+        "Caching plugins such as WP Rocket, LiteSpeed Cache or Autoptimize can delay scripts and join styles. Turn on one setting at a time and check menus, forms and sliders after each."
+    } else {
+        "Add “defer” to scripts that can wait, put the styles for the top of the page in the page itself, and load the rest later. Check menus, forms and sliders after each change."
+    }
+}
+
+fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
     let scripts = f.get(&BLOCKING_SCRIPTS)? as usize;
     let styles = f.get(&BLOCKING_STYLES)? as usize;
     let value = format!(
@@ -616,8 +641,11 @@ fn blocking(f: &FactSet) -> Option<Out> {
         Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Stop scripts and styles from holding the page up",
-            format!("{} must arrive before anything can appear on screen. We didn't measure how much time this would save.", capital(&count(scripts + styles, "file", "files"))),
-            "Caching plugins such as WP Rocket, LiteSpeed Cache or Autoptimize can delay scripts and join styles. Turn on one setting at a time and check menus, forms and sliders after each.",
+            format!(
+                "{} must arrive before anything can appear on screen. We didn't measure how much time this would save.",
+                capital(&count(scripts + styles, "file", "files"))
+            ),
+            unblock_how(wordpress),
             "One to three hours",
         ))
     } else {
@@ -626,13 +654,15 @@ fn blocking(f: &FactSet) -> Option<Out> {
     Some(out.from(f, &BLOCKING_SCRIPTS))
 }
 
+/// The part of a slow wait from which a redirect is worth removing.
+pub const REDIRECT_SHARE: f64 = 0.15;
+
 fn redirects(f: &FactSet) -> Option<Out> {
     let n = f.get(&REDIRECTS)? as usize;
     let t = f.get(&TIMING).unwrap_or_default();
     let (lost, whole) = (t.middle(|s| s.redirect_ms), t.middle(Sample::whole_ms));
-    // One redirect is normal, unless the wait is too long and the redirect is what makes it so.
-    let own = t.middle(Sample::page_ms);
-    let costly = n == 1 && whole > 800.0 && (lost > own || own <= 800.0);
+    // One redirect is normal, unless the wait is too long and it takes a noticeable part of that.
+    let costly = n == 1 && whole > WAIT_LIMIT && (lost > whole * REDIRECT_SHARE || !cause::is_slow(&t));
     let out = if n >= 2 || costly {
         Out::new(Status::Problem, format!("{n} before the page, taking {}", seconds(lost))).fix(fix(
             Group::WorthFixing,
@@ -642,7 +672,7 @@ fn redirects(f: &FactSet) -> Option<Out> {
                 if n == 1 { "once".into() } else { format!("{} times", number_word(n)) },
                 seconds(lost)
             ),
-            "Point menus, adverts and old addresses straight at the final one. In the hosting panel or redirect plugin, replace each chain with a single redirect.",
+            "Point menus, adverts and old addresses straight at the final one. Where the redirects are set up, such as the hosting panel, replace each chain with a single redirect.",
             "Under an hour",
         ))
     } else {
@@ -1305,7 +1335,7 @@ mod tests {
             };
             let mut f = FactSet::default();
             f.put(&FILES, times.iter().map(file).collect(), Source::Address);
-            let out = browser_cache(&f).unwrap();
+            let out = browser_cache(&f, true).unwrap();
             (out.status, out.value, out.fix.map(|x| (x.title, x.why)))
         };
         let week = Some(7 * DAY);

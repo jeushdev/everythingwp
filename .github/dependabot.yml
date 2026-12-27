@@ -1,0 +1,17 @@
+# Once a month, one pull request for the Rust libraries and one for the workflow steps.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      libraries:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      steps:
+        patterns: ["*"]

@@ -58,6 +58,8 @@ const PAGES = {
   'phones get another page': 'phones',
   'two redirects': { redirects: 2, body: '<img src="/a.jpg">' },
   'slow answer': { wait: 700, body: '<img src="/a.jpg">' },
+  'arrives in pieces': { pieces: 3000, body: '<p>Text</p>'.repeat(200) },
+  'a cookie before the page': { cookie: true, body: '<img src="/a.jpg">' },
   'sent on by the page': { head: '<meta http-equiv="refresh" content="0; url=/plain-images/">', body: 'Moving' },
 };
 const slug = (name) => name.replaceAll(' ', '-');
@@ -112,7 +114,18 @@ function answer(request, reply) {
   if (typeof page === 'string') page = { body: page };
   const hop = Number(/hop(\d)/.exec(path)?.[1] ?? 0);
   if (hop) return void reply.writeHead(302, { location: hop > 1 ? `/${slug(name)}/hop${hop - 1}` : `/${slug(name)}/` }).end();
+  if (page.cookie && !/seen=1/.test(request.headers.cookie || '')) {
+    return void reply.writeHead(302, { location: request.url, 'set-cookie': 'seen=1; Path=/' }).end();
+  }
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width">${page.head || ''}<title>${name}</title></head><body>${page.body}</body></html>`;
+  if (page.pieces) {
+    // The first part at once, then a part every half second.
+    const parts = page.pieces / 500 + 1;
+    const long = Math.ceil(html.length / parts);
+    reply.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    for (let i = 0; i < parts; i++) setTimeout(() => reply[i + 1 < parts ? 'write' : 'end'](html.slice(i * long, (i + 1) * long)), i * 500);
+    return;
+  }
   setTimeout(() => reply.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' }).end(gzipSync(html)), page.wait || 0);
 }
 
@@ -167,6 +180,7 @@ async function chrome(browser, url) {
     return {
       url: location.href,
       wait: nav.responseStart - nav.startTime,
+      arrival: nav.responseEnd - nav.startTime,
       files: performance.getEntriesByType('resource').map((r) => ({ url: r.name, bytes: r.encodedBodySize, full: r.decodedBodySize, blocking: r.renderBlockingStatus, by: r.initiatorType })),
       holding: [...head.querySelectorAll('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]')].map((e) => new URL(e.getAttribute('src') || e.getAttribute('href'), base).href),
     };
@@ -257,8 +271,12 @@ function compare(a, c, real) {
   }
   if (a.fact('page.redirects') !== c.redirects) wrong.push(`${a.fact('page.redirects')} redirects, but ${c.redirects} in Chrome`);
   if (!real && !near(a.fact('page.wait_ms'), c.wait, 0.25, 120)) wrong.push(`the wait is ${a.fact('page.wait_ms')} ms, but ${Math.round(c.wait)} in Chrome`);
+  const late = a.fact('page.timing').samples.map((s) => s.redirect_ms + s.connect_ms + s.server_ms + s.body_ms).sort((x, y) => x - y);
+  const arrival = late[Math.floor(late.length / 2)];
+  if (!real && !near(arrival, c.arrival, 0.25, 120)) wrong.push(`the page has arrived after ${Math.round(arrival)} ms, but ${Math.round(c.arrival)} in Chrome`);
+  if ((a.all.diagnosis.kind === 'slow_to_arrive') !== (c.wait <= 800 && c.arrival > 1800) && !real) wrong.push(`the cause is ${a.all.diagnosis.kind}`);
   const total = got.filter((g) => kinds[g.type]).reduce((n, g) => n + (g.bytes || 0), c.page?.wire || 0);
-  return { wrong, open, sizes: `${Math.round(a.fact('page.bytes') / 1024)} KB, Chrome ${Math.round(total / 1024)} KB with everything that loads later; wait ${a.fact('page.wait_ms')} ms, Chrome ${Math.round(c.wait)} ms` };
+  return { wrong, open, sizes: `${Math.round(a.fact('page.bytes') / 1024)} KB, Chrome ${Math.round(total / 1024)} KB with everything that loads later; wait ${a.fact('page.wait_ms')} ms, Chrome ${Math.round(c.wait)} ms; all of it after ${Math.round(arrival)} ms, Chrome ${Math.round(c.arrival)} ms` };
 }
 
 const addresses = process.argv.slice(2);

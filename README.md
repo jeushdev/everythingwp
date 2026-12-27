@@ -68,7 +68,7 @@ If you have [Rust](https://rustup.rs), you can run `cargo install everythingwp` 
 
 ### Build it from the source
 
-You need [Rust](https://rustup.rs) 1.88 or newer. In the folder that holds this readme, run:
+You need [Rust](https://rustup.rs) 1.89 or newer. In the folder that holds this readme, run:
 
 ```
 cargo build --release
@@ -139,7 +139,7 @@ listed is enough.
 
 | Check | What counts as good | What you need |
 | --- | --- | --- |
-| Server response | 0.8 s for the whole wait, 0.6 s for the server's own answer | Address |
+| Server response | 0.8 s for the whole wait, 0.6 s for the server's own answer, and 1.8 s\* until the whole page has arrived | Address |
 | Page cache | Visitors get a stored copy | Address |
 | Compression | Text files are sent compressed | Address |
 | Browser caching | A year or longer for files that never change | Address |

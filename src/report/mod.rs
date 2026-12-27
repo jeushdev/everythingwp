@@ -6,6 +6,7 @@ pub mod json;
 pub mod text;
 
 use crate::audit::Audit;
+use crate::cause::Kind;
 use crate::checks::{Access, Area, CheckResult, Status};
 use std::collections::BTreeMap;
 
@@ -19,9 +20,15 @@ pub struct NotChecked<'a> {
 
 pub fn not_checked(a: &Audit) -> Vec<NotChecked<'_>> {
     let mut groups: BTreeMap<(Vec<Access>, String), Vec<&CheckResult>> = BTreeMap::new();
+    let wordpress = a.facts.wordpress();
     for r in a.results.iter().filter(|r| r.status == Status::NotChecked) {
         // A check that ran on one page and not another still belongs here.
-        let group = groups.entry((r.unlock.clone(), r.value.clone())).or_default();
+        let group = if !wordpress && r.page.is_none() {
+            (vec![], "This looks inside WordPress, and we saw no sign of WordPress here.".to_string())
+        } else {
+            (r.unlock.clone(), r.value.clone())
+        };
+        let group = groups.entry(group).or_default();
         if !group.iter().any(|x| x.id == r.id && x.page == r.page) {
             group.push(r);
         }
@@ -42,6 +49,10 @@ pub fn unlocks(a: &Audit) -> Vec<(Access, usize)> {
         })
         .filter(|(_, n)| *n > 0)
         .collect();
+    // There's no dashboard to open on a site that isn't WordPress, and the server script looks for one.
+    if !a.facts.wordpress() {
+        out.retain(|(a, _)| *a == Access::GoogleKey);
+    }
     out.sort_by_key(|(access, n)| (std::cmp::Reverse(*n), *access));
     // The login gives a part of what the dashboard gives, so don't offer both.
     if out.iter().any(|(a, _)| *a == Access::Dashboard) {
@@ -50,6 +61,11 @@ pub fn unlocks(a: &Audit) -> Vec<(Access, usize)> {
     // The dashboard needs no hosting access, so offer it before the server.
     out.sort_by_key(|(access, _)| *access);
     out
+}
+
+/// Nothing is urgent on a site without a clear speed problem.
+pub fn fixes_title(kind: Kind) -> &'static str {
+    if matches!(kind, Kind::NoSpeedProblem | Kind::LargeFiles) { "Worth improving" } else { "Fix these first" }
 }
 
 pub fn status_word(s: Status) -> &'static str {
@@ -68,6 +84,12 @@ pub fn short_tally(a: &Audit) -> String {
     match missed {
         0 => format!("All {} checks ran.", t.total),
         n => {
+            if !a.facts.wordpress() {
+                return format!(
+                    "This is based on {} of our {} checks. Most of the other {n} look inside WordPress, which we saw no sign of here.",
+                    t.ran, t.total
+                );
+            }
             let google = a.results.iter().any(|r| r.unlock.contains(&Access::GoogleKey));
             let need = if google { "more access to the site or a free Google key" } else { "more access to the site" };
             format!(

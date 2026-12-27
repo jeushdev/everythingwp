@@ -150,6 +150,9 @@ pub struct Sample {
     pub trip_ms: f64,
     /// From sending the request to the first part of the answer.
     pub server_ms: f64,
+    /// From the first part of the answer to the last. Zero in audits from before this was timed.
+    #[serde(default)]
+    pub body_ms: f64,
 }
 
 impl Sample {
@@ -158,6 +161,10 @@ impl Sample {
     }
     pub fn whole_ms(&self) -> f64 {
         self.redirect_ms + self.page_ms()
+    }
+    /// Until the last part of the page has arrived.
+    pub fn arrival_ms(&self) -> f64 {
+        self.page_ms() + self.body_ms
     }
 }
 
@@ -410,6 +417,14 @@ pub struct PageFacts {
 pub struct Facts {
     pub site: FactSet,
     pub pages: Vec<PageFacts>,
+}
+
+impl Facts {
+    /// False when we looked and saw no sign of WordPress. Some sites hide it, so false isn't proof.
+    pub fn wordpress(&self) -> bool {
+        // Facts about the whole site only come from inside WordPress or its server.
+        !self.site.facts.is_empty() || !self.pages.iter().any(|p| p.facts.get(&WORDPRESS_SEEN) == Some(false))
+    }
 }
 
 #[cfg(test)]

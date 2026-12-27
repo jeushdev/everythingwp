@@ -1,6 +1,6 @@
 //! The report: one HTML file that works offline, prints well and runs no scripts.
 
-use super::{not_checked, short_tally, status_word, tally_sentence};
+use super::{fixes_title, not_checked, short_tally, status_word, tally_sentence};
 use crate::audit::Audit;
 use crate::cause::{Kind, SERVER_LIMIT, WAIT_LIMIT, against};
 use crate::checks::{Area, CheckResult, Status};
@@ -84,7 +84,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
         main {
             @for (i, page) in a.facts.pages.iter().enumerate() { (timing(a, i, page)) }
             section.band {
-                h2 { "Fix these first" }
+                h2 { (fixes_title(d.kind)) }
                 @if d.fixes.is_empty() {
                     p { @if matches!(d.kind, Kind::Blocked | Kind::Failed) { "Nothing to suggest, because the page couldn’t be tested." } @else { "Nothing needs fixing in what we could check." } }
                 }
@@ -155,6 +155,8 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
                 @if seconds(low) == seconds(high) { "all took " @if low >= 100.0 { "about " } (seconds_long(low)) } @else { "ranged from " (seconds_long(low)) " to " (seconds_long(high)) }
                 ". Connecting took " (seconds_long(connect))
                 " and the server’s own answer took " (seconds_long(t.middle(|s| s.server_ms))) "; 0.6 seconds or less is good for that part."
+                @let rest = t.middle(|s| s.body_ms);
+                @if rest >= 100.0 { " The rest of the page took another " (seconds_long(rest)) " to arrive." }
                 @if let Some(u) = &skipped { " On visits that skip the cache, that part took " (against(u.middle(|s| s.server_ms), SERVER_LIMIT)) ", the middle of " (u.samples.len()) "." }
                 @if let Some(first) = page.facts.get(&FIRST_BUILD).filter(|_| skipped.is_some()) {
                     " On the very first of those visits the whole wait was " (seconds_long(first.page_ms())) ", which isn’t counted."

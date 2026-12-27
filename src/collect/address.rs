@@ -197,30 +197,41 @@ async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, V
         }
         Err(bad) => Some(bad),
     };
+    // A firewall may refuse only the visits with the extra tag, so those stop by themselves.
+    let mut refused = matches!(last_bad, Some(Visit::Blocked(_)));
     for round in 0..5 {
-        if matches!(last_bad, Some(Visit::Blocked(_)))
-            || round >= 3 && began.elapsed() > TIMING_TIME
-            || began.elapsed() > TIMING_TIME * 4
-        {
+        if round >= 3 && began.elapsed() > TIMING_TIME || began.elapsed() > TIMING_TIME * 4 {
             break;
         }
-        for (url, kind) in [(start.clone(), &mut v.normal), (skip(round + 1), &mut v.uncached)] {
-            match visit(client, url, PAUSE).await {
-                Ok(done) => kind.add(&done),
-                Err(bad) => last_bad = Some(bad),
+        match visit(client, start.clone(), PAUSE).await {
+            Ok(done) => v.normal.add(&done),
+            Err(bad) => {
+                let stop = matches!(bad, Visit::Blocked(_));
+                last_bad = Some(bad);
+                if stop {
+                    break;
+                }
+            }
+        }
+        if !refused {
+            match visit(client, skip(round + 1), PAUSE).await {
+                Ok(done) => v.uncached.add(&done),
+                Err(bad) => {
+                    refused = matches!(bad, Visit::Blocked(_));
+                    last_bad = Some(bad);
+                }
             }
         }
     }
     // Close to a limit, five visits can land on either side of it. A few more settle it.
     let fast = !cause::is_slow(&v.normal.timing);
     for extra in 0..MORE_VISITS {
-        let blocked = matches!(last_bad, Some(Visit::Blocked(_)));
-        if blocked || !fast || began.elapsed() > TIMING_TIME * 2 || !cause::near_a_limit(&v.uncached.timing) {
+        if refused || !fast || began.elapsed() > TIMING_TIME * 2 || !cause::near_a_limit(&v.uncached.timing) {
             break;
         }
         match visit(client, skip(extra + 6), PAUSE * 3).await {
             Ok(done) => v.uncached.add(&done),
-            Err(bad) => last_bad = Some(bad),
+            Err(_) => break,
         }
     }
     if v.normal.timing.samples.len() < 3 {
@@ -242,7 +253,13 @@ async fn visit(client: &Client, url: Url, pause: Duration) -> Result<Followed, V
 
 fn sample(f: &Followed) -> Sample {
     let r = &f.response;
-    Sample { redirect_ms: f.redirect_ms, connect_ms: r.connect_ms, trip_ms: r.trip_ms, server_ms: r.server_ms }
+    Sample {
+        redirect_ms: f.redirect_ms,
+        connect_ms: r.connect_ms,
+        trip_ms: r.trip_ms,
+        server_ms: r.server_ms,
+        body_ms: r.body_ms,
+    }
 }
 
 fn put_timing(f: &mut FactSet, v: Visits, first: &Response) {

@@ -1,98 +1,8 @@
-//! Runs the program against a small web server that misbehaves on purpose.
+//! Sites that misbehave on purpose. Nothing they send may hurt the person or the report.
 
-use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-static COUNT: AtomicUsize = AtomicUsize::new(0);
-
-struct Site {
-    port: u16,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-/// Starts a server. The closure gets the path and the connection, and answers however it likes.
-fn site(answer: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> Site {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let seen = Arc::new(Mutex::new(vec![]));
-    let (log, answer) = (seen.clone(), Arc::new(answer));
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let (log, answer) = (log.clone(), answer.clone());
-            std::thread::spawn(move || {
-                let mut stream = stream;
-                let mut head = vec![];
-                let mut buf = [0u8; 2048];
-                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match stream.read(&mut buf) {
-                        Ok(n) if n > 0 => head.extend_from_slice(&buf[..n]),
-                        _ => return,
-                    }
-                }
-                let text = String::from_utf8_lossy(&head).into_owned();
-                let path = text.split(' ').nth(1).unwrap_or("/").to_string();
-                log.lock().unwrap().push(path.clone());
-                answer(&path, &mut stream);
-            });
-        }
-    });
-    Site { port, seen }
-}
-
-fn send(s: &mut TcpStream, head: &str, body: &[u8]) {
-    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{head}\r\n", body.len());
-    let _ = s.write_all(body);
-}
-
-fn page(s: &mut TcpStream, body: &str) {
-    send(s, "Content-Type: text/html\r\n", body.as_bytes());
-}
-
-struct Run {
-    out: Output,
-    dir: std::path::PathBuf,
-    took: Duration,
-}
-
-impl Run {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.out.stdout)
-            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&self.out.stdout)))
-    }
-    fn code(&self) -> i32 {
-        self.out.status.code().unwrap()
-    }
-    fn file(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join(name)).unwrap()
-    }
-}
-
-fn run(args: &[&str]) -> Run {
-    run_env(args, &[])
-}
-
-fn run_env(args: &[&str], env: &[(&str, String)]) -> Run {
-    let n = COUNT.fetch_add(1, Ordering::SeqCst);
-    let home = std::env::temp_dir().join(format!("ewp-test-{}-{n}", std::process::id()));
-    let dir = home.join("out");
-    let start = Instant::now();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_everythingwp"));
-    c.args(args).env("EVERYTHINGWP_HOME", &home).env_remove("EVERYTHINGWP_PROXY").stdin(Stdio::null());
-    c.env_remove("EVERYTHINGWP_GOOGLE_KEY").envs(env.iter().map(|(k, v)| (k, v)));
-    if args[0] == "audit" {
-        c.arg("--json").arg("--out").arg(&dir);
-    }
-    Run { out: c.output().unwrap(), dir, took: start.elapsed() }
-}
-
-fn audit(site: &Site, path: &str) -> Run {
-    run(&["audit", &format!("http://127.0.0.1:{}{path}", site.port), "--allow-private"])
-}
+use crate::site::{audit, page, run, run_env, send, site};
+use std::io::Write;
+use std::time::Duration;
 
 #[test]
 fn a_private_address_is_refused_unless_named() {
@@ -314,7 +224,7 @@ fn googles_answers_are_used_and_the_key_never_leaks() {
     };
     let good = run_with(
         200,
-        include_str!("data/pagespeed.json"),
+        include_str!("../data/pagespeed.json"),
         r#"{"record":{"metrics":{"largest_contentful_paint":{"percentiles":{"p75":3300}},"cumulative_layout_shift":{"percentiles":{"p75":"0.02"}}}}}"#,
     );
     let html = good.file("report-technical.html");

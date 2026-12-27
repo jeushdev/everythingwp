@@ -1,6 +1,7 @@
 //! Before and after. Speed varies between runs, so small differences are never called a change.
 
 use crate::audit::Audit;
+use crate::cause;
 use crate::checks::{self, CheckResult, Status};
 use crate::facts::*;
 use crate::text::{count, seconds_long};
@@ -163,14 +164,19 @@ pub fn compare(a: &Audit, b: &Audit) -> Result<Comparison, String> {
         }
         let (p, q) = (&a.facts.pages[*i], &b.facts.pages[*j]);
         let page = b.page_label(*j);
-        let visits = [
-            ("Normal visit", p.facts.get(&TIMING), q.facts.get(&TIMING), false),
-            ("Visit that skips any cache", p.facts.uncached(), q.facts.uncached(), true),
-        ];
-        for (what, before, after, own) in visits {
+        let mut add = |what, before: Option<Timing>, after: Option<Timing>, wait: fn(&Sample) -> f64| {
             if let (Some(x), Some(y)) = (before, after) {
-                speed.push(timing(&x, &y, own, page.clone(), what));
+                speed.push(timing(&x, &y, wait, page.clone(), what));
             }
+        };
+        let (before, after) = (p.facts.get(&TIMING), q.facts.get(&TIMING));
+        add("Normal visit", before.clone(), after.clone(), Sample::whole_ms);
+        add("Visit that skips any cache", p.facts.uncached(), q.facts.uncached(), Sample::page_ms);
+        // Only worth a line when the end of the page was late, and older audits didn't time it.
+        let timed = |t: &Option<Timing>| t.as_ref().is_some_and(|t| t.middle(|s| s.body_ms) > 0.0);
+        let late = |t: &Option<Timing>| t.as_ref().is_some_and(cause::arrives_slowly);
+        if timed(&before) && timed(&after) && (late(&before) || late(&after)) {
+            add("Until the whole page has arrived", before, after, Sample::arrival_ms);
         }
         for r in a.results.iter().filter(|r| r.page == Some(*i)) {
             let after = b.results.iter().find(|s| s.id == r.id && s.page == Some(*j));
@@ -234,8 +240,7 @@ fn headline(c: &Comparison) -> String {
 
 /// A speed change is clear only when it is large enough to matter and the two sets of
 /// visits don't overlap.
-fn timing(x: &Timing, y: &Timing, page_only: bool, page: String, what: &'static str) -> Speed {
-    let f = if page_only { Sample::page_ms } else { Sample::whole_ms };
+fn timing(x: &Timing, y: &Timing, f: fn(&Sample) -> f64, page: String, what: &'static str) -> Speed {
     let (before_ms, after_ms) = (x.middle(f), y.middle(f));
     let ((xl, xh), (yl, yh)) = (x.range(f), y.range(f));
     let big = (before_ms - after_ms).abs() > (before_ms.max(after_ms) * 0.2).max(200.0);

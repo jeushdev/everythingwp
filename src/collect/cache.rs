@@ -179,6 +179,7 @@ mod tests {
             connect_ms: 0.0,
             trip_ms: 0.0,
             server_ms: 0.0,
+            body_ms: 0.0,
             cut: false,
         }
     }

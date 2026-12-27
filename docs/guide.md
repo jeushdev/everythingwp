@@ -84,7 +84,9 @@ on top. Each says how sure we are:
 **How speed is measured.** Each page is opened at least three times normally and three times in
 a way that skips most caches. The report shows the middle time and the range. The good limits
 are Google's: 0.8 seconds before anything can appear, and 0.6 seconds for the server's own
-answer. The time depends on where you test from, so the report says where that was. Use
+answer. A page that starts in time but needs more than 1.8 seconds to arrive completely is
+reported too, which is our own limit. When the visits that skip the cache fail, the headline
+says so, because the page could still be slow for logged-in people. The time depends on where you test from, so the report says where that was. Use
 `--from "Manila, home connection"` to word it yourself.
 
 **Limits marked "our own"** are our judgement, not a published standard. Examples are 300 KB for

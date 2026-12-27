@@ -1,6 +1,6 @@
 //! The result in the terminal, and the summary people can paste into an AI chat.
 
-use super::{not_checked, status_word, tally_sentence, unlocks};
+use super::{fixes_title, not_checked, status_word, tally_sentence, unlocks};
 use crate::audit::Audit;
 use crate::cause::{SERVER_LIMIT, against};
 use crate::checks::Status;
@@ -20,7 +20,7 @@ pub fn terminal(a: &Audit) -> String {
         let _ = writeln!(s, "How sure we are: {}", sure.label().to_lowercase());
     }
     if !d.fixes.is_empty() {
-        let _ = writeln!(s, "\nFix these first");
+        let _ = writeln!(s, "\n{}", fixes_title(d.kind));
         for (i, f) in d.fixes.iter().enumerate() {
             let _ = writeln!(
                 s,

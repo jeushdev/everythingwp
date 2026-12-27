@@ -1,8 +1,10 @@
 //! A small, careful web client. It times each part of a request separately, checks the
 //! final numeric address right when it connects, and limits time, size and redirects.
 
+mod cookies;
 pub mod guard;
 
+use cookies::Jar;
 use guard::Named;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -78,6 +80,8 @@ pub struct Response {
     pub connect_ms: f64,
     pub trip_ms: f64,
     pub server_ms: f64,
+    /// From the first part of the answer to the last.
+    pub body_ms: f64,
     /// The body was larger than the limit and was cut off.
     pub cut: bool,
 }
@@ -165,17 +169,17 @@ impl Client {
         let mut url = url;
         let mut seen = vec![url.clone()];
         let mut redirect_ms = 0.0;
+        // Every visit starts without cookies, as a new visitor does.
+        let mut cookies = Jar::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(failed("The site took too long to answer."));
             }
+            let mut headers = headers.to_vec();
+            headers.extend(cookies.header(&url).map(|c| ("cookie", c)));
             let mut response = self
-                .send(Request {
-                    headers: headers.to_vec(),
-                    limits: Limits { time: left, ..limits },
-                    ..Request::get(url.clone())
-                })
+                .send(Request { headers, limits: Limits { time: left, ..limits }, ..Request::get(url.clone()) })
                 .await
                 .map_err(|e| match e {
                     // A site must not be able to talk people into opening their own network.
@@ -194,7 +198,9 @@ impl Client {
             };
             redirect_ms += response.connect_ms + response.server_ms;
             let next = next?;
-            if seen.len() > MAX_REDIRECTS || seen.contains(&next) {
+            // Asking for the same address again makes sense only with a new cookie.
+            let changed = cookies.store(&response);
+            if seen.len() > MAX_REDIRECTS || (seen.contains(&next) && !changed) {
                 return Err(failed("The address keeps redirecting and never reaches a page."));
             }
             seen.push(next.clone());
@@ -382,6 +388,7 @@ where
     // Nobody reads what comes with a redirect, and some servers end it badly.
     let redirect = head.status.is_redirection() && head.headers.contains_key("location");
     let (raw, cut) = if redirect { (vec![], false) } else { read_body(body, request.limits.body).await? };
+    let body_ms = millis(sent) - server_ms;
     let encoding =
         head.headers.get("content-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let sent_bytes = raw.len() as u64;
@@ -395,6 +402,7 @@ where
         connect_ms,
         trip_ms,
         server_ms,
+        body_ms,
         cut: cut || cut_more,
     })
 }

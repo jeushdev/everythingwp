@@ -2,7 +2,7 @@
 name = "everythingwp"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Finds out why a WordPress site is slow and writes a report you can hand to a client"
 license = "MIT"
 readme = "README.md"
@@ -22,7 +22,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 jiff = { version = "0.2", features = ["serde"] }
-keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+keyring-core = "1"
 maud = "0.27"
 opener = "0.8"
 percent-encoding = "2"
@@ -30,7 +30,7 @@ psl = "2"
 rpassword = "7"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
-scraper = { version = "0.24", default-features = false }
+scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "net", "time", "io-util", "macros"] }
@@ -38,6 +38,22 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 toml = "0.9"
 url = "2"
 webpki-roots = "1"
+
+# The password store of each system.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "2", default-features = false, features = ["crypto-rust", "rt-default"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+portable-pty = "0.9"
 
 [lints.rust]
 unsafe_code = "forbid"
