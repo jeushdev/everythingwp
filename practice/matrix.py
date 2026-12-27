@@ -7,9 +7,10 @@ reported. Run it after practice.sh setup:
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
+from truth import save_site_health
+
 HERE = Path(__file__).resolve().parent
 PROGRAM = os.environ.get("EWP_PROGRAM", str(HERE.parent / "target/debug/everythingwp"))
-SAVER = os.environ.get("EWP_SAVER", str(HERE / "save-site-health.mjs"))
 
 # fault: (problems it must cause, cause kind, needs the dashboard files, address path)
 PAGE = {
@@ -42,18 +43,6 @@ SITE = {
 
 # Words that the report must hold for a fault that is only a hint.
 HINTS = {"lazy_main_image": "is set to load late"}
-
-
-def save_site_health(base, folder):
-    """Signing in can fail while the site restarts, so it gets a second try."""
-    for left in (1, 0):
-        done = subprocess.run(["node", SAVER, base, folder], capture_output=True, text=True)
-        if done.returncode == 0:
-            return
-        print("Saving Site Health failed:", done.stderr.strip()[-600:], flush=True)
-        if not left:
-            sys.exit(1)
-        time.sleep(5)
 
 
 def practice(*args):
@@ -98,4 +87,5 @@ def main():
     sys.exit(1 if bad else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

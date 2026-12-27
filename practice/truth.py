@@ -6,7 +6,7 @@
 The practice site reports what it really runs with. The audit gets the same facts in its two
 usual ways, from Site Health and from the server script, and every one has to agree.
 """
-import json, os, subprocess, sys, tempfile, urllib.request
+import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -20,6 +20,18 @@ LOOSE = {
     "database.autoload_bytes": (0.05, 20_000),
     "hosting.disk_free_bytes": (0.1, 50_000_000),
 }
+
+
+def save_site_health(base, folder):
+    """Signing in can fail while the site restarts, so it gets a second try."""
+    for left in (1, 0):
+        done = subprocess.run(["node", SAVER, base, folder], capture_output=True, text=True)
+        if done.returncode == 0:
+            return
+        print("Saving Site Health failed:", done.stderr.strip()[-600:], flush=True)
+        if not left:
+            sys.exit(1)
+        time.sleep(5)
 
 
 def same(key, said, real):
@@ -45,7 +57,7 @@ def main():
                 # The database only estimates its size, and works that out again now and then.
                 subprocess.run([*wp, f"--path={site}", "db", "optimize", "--quiet"], check=True, capture_output=True)
                 real = json.load(urllib.request.urlopen(f"{base}/?practice_truth=1", timeout=60))
-                subprocess.run(["node", SAVER, base, tmp], check=True, capture_output=True)
+                save_site_health(base, tmp)
                 # The script runs WP-CLI as the site's own user, who has to reach it.
                 os.chmod(tmp, 0o755)
                 shim = Path(tmp, "bin/wp")
