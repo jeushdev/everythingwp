@@ -1,9 +1,9 @@
 //! The first response is slow. Is it a redirect, the distance, the cache or the server?
 
 use super::{Kind, Look, SERVER_LIMIT, Sure, Verdict, WAIT_LIMIT, builder, steady::slow};
-use crate::checks::{self, AUTOLOAD_HOW, Fix, Group, capital, fix, number_word};
+use crate::checks::{self, AUTOLOAD_HOW, Fix, Group, fix};
 use crate::facts::*;
-use crate::text::{bytes, list, seconds, seconds_long};
+use crate::text::{bytes, capital, list, number_word, seconds, seconds_long};
 
 impl Look<'_> {
     /// Visitors wait too long before the first response.

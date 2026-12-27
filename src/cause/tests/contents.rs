@@ -14,7 +14,7 @@ fn with_files(files: Vec<PageFile>) -> PageFacts {
 fn one_slow_file_keeps_the_page_blank() {
     let with = |ms: f64, arrived: bool| {
         let mut p = page(HOME, 80.0, 90.0, vec![]);
-        let slow = SlowFile { name: "a.css".into(), kind: FileKind::Style, from: None, ms, arrived };
+        let slow = SlowFile { name: "a.css".into(), kind: FileKind::Style, from: None, through: None, ms, arrived };
         p.facts.put(&SLOW_BLOCKING_FILE, slow, A);
         one(p)
     };

@@ -2,7 +2,7 @@
 
 use super::images;
 use crate::facts::FileKind;
-use scraper::{ElementRef, Html, Selector};
+use scraper::{ElementRef, Html, Node, Selector};
 use std::collections::HashSet;
 use url::Url;
 
@@ -83,10 +83,18 @@ pub fn read(text: &str, page: &Url) -> PageParts {
         });
 
     let mut found: Vec<NamedFile> = vec![];
-    let head = doc.select(&select("head")).next();
-    let in_head = |e: &ElementRef| head.is_some_and(|h| e.ancestors().any(|a| a.id() == h.id()));
+    // Until there are words, a picture or a field, browsers have nothing to show, and every script
+    // and style on the way there holds the page up.
+    let mut shown = false;
 
-    for e in doc.select(&select("script[src], link[href], img, video, [style*='url(']")) {
+    for node in doc.tree.root().descendants() {
+        shown = shown
+            || match node.value() {
+                Node::Text(t) => !t.trim().is_empty(),
+                Node::Element(e) => matches!(e.name(), "img" | "svg" | "video" | "canvas" | "input" | "button"),
+                _ => false,
+            } && !node.ancestors().chain([node]).filter_map(ElementRef::wrap).any(unseen);
+        let Some(e) = ElementRef::wrap(node) else { continue };
         if inside_noscript(&e) {
             continue;
         }
@@ -110,7 +118,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                     continue;
                 }
                 let waits = v.attr("async").is_none() && v.attr("defer").is_none() && kind != "module";
-                if waits && in_head(&e) {
+                if waits && !shown {
                     parts.blocking_scripts.push(url.clone());
                 }
                 found.push(NamedFile { url, kind: FileKind::Script, unsure: false });
@@ -126,7 +134,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                         continue;
                     }
                     // Styles for other screens are downloaded too, but the page doesn't wait for them.
-                    if in_head(&e) && media == Some(true) && !rel.contains(&"alternate") {
+                    if !shown && media == Some(true) && !rel.contains(&"alternate") {
                         parts.blocking_styles.push(url.clone());
                     }
                     found.push(NamedFile { url, kind: FileKind::Style, unsure: false });
@@ -150,6 +158,20 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                         _ => continue,
                     };
                     found.push(NamedFile { url, kind, unsure: false });
+                }
+            }
+            "style" => {
+                let media = images::media_matches(v.attr("media").unwrap_or(""));
+                if media == Some(false) || !matches!(v.attr("type").unwrap_or("").trim(), "" | "text/css") {
+                    continue;
+                }
+                let text: String = e.text().collect();
+                for address in imports(&text) {
+                    let Some(url) = link(address) else { continue };
+                    if !shown && media == Some(true) {
+                        parts.blocking_styles.push(url.clone());
+                    }
+                    found.push(NamedFile { url, kind: FileKind::Style, unsure: false });
                 }
             }
             "img" => {
@@ -190,6 +212,65 @@ pub fn read(text: &str, page: &Url) -> PageParts {
     found.truncate(MAX_FILES);
     parts.files = found;
     parts
+}
+
+/// Whether an element's own words or picture never show: it's for screen readers, or the page
+/// itself hides it.
+fn unseen(e: ElementRef) -> bool {
+    let v = e.value();
+    let style: String = v.attr("style").unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+    let style = style.to_ascii_lowercase();
+    matches!(v.name(), "head" | "script" | "style" | "noscript" | "template" | "iframe")
+        || v.attr("hidden").is_some()
+        || ["display:none", "visibility:hidden"].iter().any(|s| style.contains(s))
+        || v.classes().any(|c| ["screen-reader-text", "sr-only", "visually-hidden"].contains(&c))
+}
+
+/// The styles that a style loads with @import. Browsers only accept these rules at the start, and
+/// show nothing until all of them have arrived, even the ones for printing or for other screens.
+pub fn imports(css: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = css.trim_start_matches('\u{feff}').trim_start();
+    let starts = |s: &str, word: &str| s.get(..word.len()).is_some_and(|x| x.eq_ignore_ascii_case(word));
+    loop {
+        if let Some(comment) = rest.strip_prefix("/*") {
+            let Some((_, after)) = comment.split_once("*/") else { break };
+            rest = after.trim_start();
+        } else if starts(rest, "@charset") || starts(rest, "@layer") {
+            // A list of layers ends with a semicolon. A layer with rules in it ends the start.
+            let Some(end) = rest.find([';', '{']).filter(|i| rest[*i..].starts_with(';')) else { break };
+            rest = rest[end + 1..].trim_start();
+        } else if starts(rest, "@import") {
+            let Some((address, after)) = import_address(rest[7..].trim_start()) else { break };
+            let (terms, after) = after.split_once(';').unwrap_or((after, ""));
+            // Only a browser knows whether it meets the condition, and it skips the file otherwise.
+            if !terms.to_ascii_lowercase().contains("supports") {
+                out.push(address);
+            }
+            rest = after.trim_start();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// The address in "url(a.css) screen;" or "'a.css' screen;", and what follows it.
+fn import_address(s: &str) -> Option<(&str, &str)> {
+    let quoted = |s: &'_ str| -> Option<(usize, usize)> {
+        let mark = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        Some((1, 1 + s[1..].find(mark)?))
+    };
+    if s.get(..4).is_some_and(|x| x.eq_ignore_ascii_case("url(")) {
+        let inside = s[4..].trim_start();
+        if let Some((from, to)) = quoted(inside) {
+            return Some((&inside[from..to], inside[to + 1..].trim_start().strip_prefix(')')?));
+        }
+        let (address, after) = inside.split_once(')')?;
+        return Some((address.trim(), after));
+    }
+    let (from, to) = quoted(s)?;
+    Some((&s[from..to], &s[to + 1..]))
 }
 
 /// The title of a page, and whether the page has nothing to show and only a script that loads
@@ -318,11 +399,82 @@ mod tests {
             r#"<head><script src="/a.js"></script><script defer src="/b.js"></script><script async src="c.js"></script>
             <script type="module" src="d.js"></script><script type="application/ld+json" src="e.js"></script>
             <link rel=stylesheet href="/a.css"><link rel=stylesheet media=print href="/p.css"></head>
-            <body><script src="/f.js"></script></body>"#,
+            <body><p>Text</p><script src="/f.js"></script></body>"#,
         );
         assert_eq!(p.blocking_scripts.len(), 1);
         assert_eq!(p.blocking_styles.len(), 1);
         assert_eq!(p.files.len(), 7);
+    }
+
+    #[test]
+    fn files_in_the_body_hold_the_page_up_until_there_is_something_to_show() {
+        let held = |before: &str| {
+            let p = page(&format!("<body>{before}<script src=/a.js></script><link rel=stylesheet href=/a.css>"));
+            (p.blocking_scripts.len(), p.blocking_styles.len())
+        };
+        let nothing = [
+            "",
+            "<div class=loader></div>",
+            "<noscript><iframe src=/x></iframe>Text</noscript><script>let a</script><style>p{}</style>",
+            "<svg style='visibility: hidden; position: absolute'><filter/></svg>",
+            "<a class='skip-link screen-reader-text' href=#main>Skip to content</a>",
+            "<div style='display:none'><p>Text</p><img src=/b.png></div><p hidden>Text</p>",
+        ];
+        for before in nothing {
+            assert_eq!(held(before), (1, 1), "{before}");
+        }
+        for before in ["<p>Text</p>", "Text", "<div><img src=/b.png></div>", "<svg></svg>", "<button></button>"] {
+            assert_eq!(held(before), (0, 0), "{before}");
+        }
+    }
+
+    #[test]
+    fn styles_that_load_other_styles() {
+        assert_eq!(imports("@import url(a.css);\n@import 'b.css' screen;p{}"), ["a.css", "b.css"]);
+        // Google's addresses have semicolons in them.
+        let fonts = "https://fonts.test/css2?family=A:wght@400;700&display=swap";
+        let css = format!("/* Theme */ @charset \"utf-8\"; @layer a, b; @IMPORT url( \"{fonts}\" );");
+        assert_eq!(imports(&css), [fonts]);
+        assert_eq!(imports(&format!("@import url({fonts});")), [fonts]);
+        assert_eq!(imports("@import url('a.css') print;@import \"b.css\";"), ["a.css", "b.css"]);
+        let css = "@import 'a.css' layer(base);@import 'b.css' supports(display: grid);@import 'c.css' print";
+        assert_eq!(imports(css), ["a.css", "c.css"], "browsers wait for the one for printing too");
+        for late in ["p{} @import 'a.css';", "@layer a { p{} } @import 'a.css';", "/* @import 'a.css';", "@import a"] {
+            assert!(imports(late).is_empty(), "{late}");
+        }
+        let p = page("<style>@import '/a.css';</style><p>Text</p><style>@import '/b.css';</style>");
+        assert_eq!((p.files.len(), p.blocking_styles.len()), (2, 1));
+        let p = page("<style media=print>@import '/a.css';</style><style type=text/less>@import '/b.css';</style>");
+        assert_eq!((p.files.len(), p.blocking_styles.len()), (0, 0));
+    }
+
+    #[test]
+    fn files_fetched_early_are_counted_by_their_kind() {
+        let early = |rest: &str| {
+            let p = page(&format!("<link rel=preload {rest}>"));
+            assert!(p.blocking_scripts.is_empty() && p.blocking_styles.is_empty());
+            p.files.into_iter().map(|f| (f.url.path().to_string(), f.kind, f.unsure)).collect::<Vec<_>>()
+        };
+        let one = |path: &str, kind: FileKind, unsure: bool| vec![(path.to_string(), kind, unsure)];
+        assert_eq!(early("as=font href=/a.woff2"), one("/a.woff2", FileKind::Font, false));
+        assert_eq!(early("as=style href=/a.css"), one("/a.css", FileKind::Style, false));
+        assert_eq!(early("as=script href=/a.js"), one("/a.js", FileKind::Script, false));
+        assert_eq!(early("as=image href=/a.jpg"), one("/a.jpg", FileKind::Image, false));
+        assert_eq!(early("as=image href=/a.jpg media='(something-new: 1)'"), one("/a.jpg", FileKind::Image, true));
+        assert_eq!(early("as=image href=/a.jpg media='(min-width: 900px)'"), []);
+        assert_eq!(early("as=fetch href=/a.json"), []);
+        assert_eq!(page("<link rel=next href=/2/><link rel=prefetch as=style href=/a.css>").files.len(), 0);
+    }
+
+    #[test]
+    fn what_browsers_never_open_is_left_out() {
+        let p = page("<noscript><script src=/a.js></script></noscript><template><img src=/b.png></template>");
+        assert!(p.files.is_empty() && p.blocking_scripts.is_empty());
+        assert!(p.looks_like_html && !page("Just words").looks_like_html);
+        let p = page("<link rel=stylesheet disabled href=/a.css><link rel=stylesheet type=text/less href=/b.less>");
+        assert!(p.files.is_empty());
+        let p = page("<link rel='alternate stylesheet' href=/a.css><link rel=stylesheet href=/b.css media=print>");
+        assert_eq!((p.files.len(), p.blocking_styles.len()), (2, 0));
     }
 
     #[test]

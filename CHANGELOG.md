@@ -11,7 +11,8 @@ The first version.
 - Adds a design section on request, from the same Google test.
 - Names the most likely cause of a slow site, how sure it is, and what to fix first.
 - Notices pages that are only slow without the cache, only on some visits, or only at the end.
-- Names the script or style file that keeps a page blank, and files that are missing.
+- Names the script or style file that keeps a page blank, also when another style loads it, and
+  files that are missing.
 - Tells a CDN's old copies apart from the site's own settings.
 - Recognises bot checks, also when they pretend to be a normal page.
 - Writes a client report and a technical report with your brand.

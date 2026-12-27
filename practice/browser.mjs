@@ -66,6 +66,19 @@ const PAGES = {
   'a slow script and a slower style': { head: '<script src="/slow-2000.js"></script><link rel="stylesheet" href="/slow-3000.css">', body: '<p>Text</p>' },
   'a slow style that is missing': { head: '<link rel="stylesheet" href="/missing-slow-2500.css">', body: '<p>Text</p>' },
   'slow files that hold nothing up': { head: '<script defer src="/slow-2500.js"></script><script async src="/slow-2600.js"></script><link rel="stylesheet" href="/slow-2700.css" media="print">', body: '<p>Text</p><script src="/slow-2800.js"></script>' },
+  // Position matters: only what comes before anything to look at keeps a page blank.
+  'a slow script before anything to see': '<div class="loader"></div><script src="/slow-3000.js"></script><p>Text</p>',
+  'a slow style before anything to see': '<link rel="stylesheet" href="/slow-3000.css"><p>Text</p>',
+  'a slow script after hidden things': { head: '<style>.screen-reader-text{border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px}</style>', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 0" width="0" height="0" focusable="false" role="none" style="visibility: hidden; position: absolute; left: -9999px; overflow: hidden;"><defs><filter id="x"></filter></defs></svg><a class="skip-link screen-reader-text" href="#main">Skip to content</a><script src="/slow-3000.js"></script><p>Text</p>' },
+  'slow files after a picture': '<img src="/a.jpg"><script src="/slow-3000.js"></script><p>Text</p>',
+  'a style that loads a slow one': { head: '<link rel="stylesheet" href="/import-slow.css">', body: '<p>Text</p>' },
+  'styles that load each other': { head: '<link rel="stylesheet" href="/two-deep.css">', body: '<p>Text</p>' },
+  'a slow style loaded in the page': { head: '<style>@import url("/slow-3000.css");</style>', body: '<p>Text</p>' },
+  'a slow style loaded for print': { head: '<link rel="stylesheet" href="/import-print.css">', body: '<p>Text</p>' },
+  'a slow print style loaded in the page': { head: '<style>@import url("/slow-2900.css") print;</style>', body: '<p>Text</p>' },
+  'a slow style loaded for wide screens': { head: '<style>@import url("/slow-2800.css") (min-width: 900px);</style>', body: '<p>Text</p>' },
+  'a slow style loaded on a condition': { head: '<style>@import url("/slow-2700.css") supports(display: none-such);</style>', body: '<p>Text</p>' },
+  'a slow style in a layer': { head: '<style>@import url("/slow-2600.css") layer(base) screen;</style>', body: '<p>Text</p>' },
   'missing files': { head: '<link rel="stylesheet" href="/missing.css"><script defer src="/missing.js"></script>', body: '<p>Text</p><img src="/missing.png"><img src="/a.jpg">' },
   'a video that starts by itself': '<video autoplay muted loop playsinline src="/start.mp4"></video><video autoplay muted><source type="video/ogg; codecs=theora" src="/old.ogv"><source type="video/mp4" src="/second.mp4"></video><video preload="none" src="/click.mp4"></video>',
   'pictures behind text': '<div style="height:200px;background-image:url(/back.jpg)">Text</div><div style="height:200px;color:red;background: #fff url(\'/other-back.jpg\') center">Text</div><div style="display:none;background-image:url(/unseen.jpg)">Text</div>',
@@ -102,7 +115,8 @@ function file(path, headers) {
   }[name] || { 'cache-control': YEAR };
   if (/\.(css|js|less)$/.test(name)) {
     const type = name.endsWith('js') ? 'text/javascript' : 'text/css';
-    const text = name.endsWith('js') ? `/*${words.replaceAll('/', '')}*/` : words;
+    const loads = { 'import-slow.css': '@import url(slow-3000.css);', 'two-deep.css': '@charset "utf-8"; /* Theme */ @import "import-slow.css" screen;', 'import-print.css': '@import url(slow-3000.css) print;' }[name] || '';
+    const text = name.endsWith('js') ? `/*${words.replaceAll('/', '')}*/` : loads + words;
     const plain = name.startsWith('raw') || (name.startsWith('ua-') && !/Mozilla/.test(headers['user-agent'] || ''));
     if (plain) return [200, { 'content-type': type, ...cache }, text];
     return [200, { 'content-type': type, 'content-encoding': 'gzip', ...cache }, gzipSync(text)];
@@ -195,7 +209,15 @@ async function chrome(browser, url) {
   await page.waitForTimeout(900);
   const told = await page.evaluate((html) => {
     const base = document.querySelector('base')?.href || location.href;
-    const head = new DOMParser().parseFromString(html, 'text/html').head;
+    const source = new DOMParser().parseFromString(html, 'text/html');
+    const head = source.head;
+    // Files in the body that come before the first words or picture. Chrome doesn't label these.
+    const early = [];
+    const walk = document.createTreeWalker(source.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) => (/^(noscript|template|style)$/i.test(n.nodeName) || n.style?.visibility === 'hidden' || n.classList?.contains('screen-reader-text') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.nodeType === 3 ? n.data.trim() && n.parentNode.nodeName !== 'SCRIPT' : /^(img|svg|video|canvas|input|button)$/i.test(n.nodeName)) break;
+      if (n.nodeType === 1 && n.matches('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]:not([media=print])')) early.push(new URL(n.getAttribute('src') || n.getAttribute('href'), base).href);
+    }
     const nav = performance.getEntriesByType('navigation')[0];
     return {
       url: location.href,
@@ -203,6 +225,7 @@ async function chrome(browser, url) {
       paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
       arrival: nav.responseEnd - nav.startTime,
       files: performance.getEntriesByType('resource').map((r) => ({ url: r.name, bytes: r.encodedBodySize, full: r.decodedBodySize, blocking: r.renderBlockingStatus, by: r.initiatorType })),
+      early,
       holding: [...head.querySelectorAll('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]')].map((e) => new URL(e.getAttribute('src') || e.getAttribute('href'), base).href),
     };
   }, html);
@@ -282,7 +305,9 @@ function compare(a, c, real) {
     // Chrome also puts this label on files that are only fetched early, which hold nothing up
     // unless a tag in the head uses them too.
     // A file that isn't there holds the page up too, until the server has said so.
-    const n = [...got, ...missing].filter((g) => g.type === type && g.blocking && g.by !== 'css' && (!g.early || c.holding.includes(g.url))).length;
+    // A style loaded by one in the page is counted. One loaded by a file isn't.
+    const holds = (g) => c.early.includes(g.url) || (g.blocking && (g.by !== 'css' || c.html.includes(nameOf(g.url))) && (!g.early || c.holding.includes(g.url)));
+    const n = [...got, ...missing].filter((g) => g.type === type && holds(g)).length;
     if (a.fact(fact) !== n) wrong.push(`${fact} is ${a.fact(fact)}, but ${n} in Chrome`);
   }
   // When something first shows. Only a file that holds the page up may be blamed for a late start.
@@ -325,15 +350,21 @@ await new Promise((r) => server.once('listening', r));
 const home = `http://127.0.0.1:${server.address().port}`;
 let bad = 0;
 const jobs = addresses.length ? addresses.map((u) => [u, u, true]) : Object.entries(PAGES).filter(([n]) => n.includes(only)).map(([n, p]) => [n, `${home}/${slug(n)}/${p.redirects ? `hop${p.redirects}` : ''}`, false]);
-for (const [name, url, real] of jobs) {
-  const a = await audit(url);
-  const c = await chrome(browser, url);
-  const r = compare(a, c, real);
-  bad += r.wrong.length > 0;
-  console.log(r.wrong.length ? 'BAD ' : 'ok  ', name, real || r.visit ? `(${r.visit || r.sizes})` : '');
-  r.wrong.forEach((w) => console.log('       wrong:', w));
-  if (real) r.open.forEach((w) => console.log('       left open:', w));
-}
+// A few pages at a time. More would make the times on this computer unreliable.
+const queue = [...jobs];
+const worker = async () => {
+  for (let job = queue.shift(); job; job = queue.shift()) {
+    const [name, url, real] = job;
+    const a = await audit(url);
+    const c = await chrome(browser, url);
+    const r = compare(a, c, real);
+    bad += r.wrong.length > 0;
+    const lines = [`${r.wrong.length ? 'BAD ' : 'ok  '} ${name} ${real || r.visit ? `(${r.visit || r.sizes})` : ''}`];
+    lines.push(...r.wrong.map((w) => `       wrong: ${w}`), ...(real ? r.open.map((w) => `       left open: ${w}`) : []));
+    console.log(lines.join('\n'));
+  }
+};
+await Promise.all(Array.from({ length: 3 }, worker));
 await browser.close();
 server.close();
 console.log(bad ? `${bad} of ${jobs.length} pages differ from Chrome.` : `All ${jobs.length} pages agree with Chrome.`);

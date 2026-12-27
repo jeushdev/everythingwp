@@ -72,8 +72,8 @@ keys! {
     PAGE_BYTES: u64 = "page.bytes", "Total size of the page and the files it names";
     PLAIN_TEXT_FILES: u64 = "page.uncompressed_files", "Text files sent without compression";
     MAIN_IMAGE_LATE: bool = "page.main_image_late", "The first large image is set to load late";
-    BLOCKING_SCRIPTS: u64 = "page.blocking_scripts", "Scripts in the head without defer or async";
-    BLOCKING_STYLES: u64 = "page.blocking_styles", "Style files for every device";
+    BLOCKING_SCRIPTS: u64 = "page.blocking_scripts", "Scripts that browsers run before they show anything";
+    BLOCKING_STYLES: u64 = "page.blocking_styles", "Style files that browsers wait for before they show anything";
     SLOW_BLOCKING_FILE: SlowFile = "page.slow_blocking_file", "The slowest file that the page can't show without, when it takes over a second";
     SMALL_FILE_MS: f64 = "page.small_file_ms", "The server's own answer for one small file, in milliseconds";
     SERVER_TIMING: String = "page.server_timing", "The site's Server-Timing label";
@@ -291,7 +291,10 @@ pub struct SlowFile {
     pub kind: FileKind,
     /// The server it comes from, when that isn't the site's own.
     pub from: Option<String>,
-    /// The middle of three downloads, from asking to the last part.
+    /// The style file that loads this one, which browsers therefore have to fetch first.
+    #[serde(default)]
+    pub through: Option<String>,
+    /// The middle of three downloads, from asking to the last part. Includes the file that loads it.
     pub ms: f64,
     /// False when it still hadn't arrived by then.
     pub arrived: bool,

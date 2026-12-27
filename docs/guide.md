@@ -89,7 +89,12 @@ reported too, which is our own limit.
 
 A page can arrive fast and still stay blank, because browsers wait for some scripts and styles
 before they show anything. Those that take over a second are timed twice more. If nothing can
-appear within 1.8 seconds, which is Google's limit, the report names the file.
+appear within 1.8 seconds, which is Google's limit, the report names the file. That includes a
+style that another style loads, and files at the start of the page's body.
+
+Some themes and page builders hide the page until a script shows it, for example to fade it in.
+This program doesn't run the page, so it can't see that, and such a page can stay blank while the
+report finds nothing wrong. Open the site on a phone, or add Google's test, which uses a browser.
 
 When the visits that skip the cache fail, the headline says so, because the page could still be
 slow for logged-in people. The time depends on where you test from, so the report says where

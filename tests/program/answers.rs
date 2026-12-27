@@ -175,6 +175,23 @@ fn a_slow_style_file_that_keeps_the_page_blank_is_the_cause() {
 }
 
 #[test]
+fn a_slow_style_that_another_style_loads_is_the_cause() {
+    let s = site(|path, c| match path {
+        // They also load each other, and that must come to an end.
+        "/look.css" => send(c, "Content-Type: text/css\r\n", b"@import 'font.css'; @import '/look.css';"),
+        "/font.css" => {
+            wait(2500);
+            send(c, "Content-Type: text/css\r\n", b"@import '/look.css'; p{color:red}");
+        }
+        _ => page(c, HEAD),
+    });
+    let r = audit(&s, "/");
+    let (kind, _, why) = cause(&r);
+    assert_eq!(kind, "held_up");
+    assert!(why.contains("the style file font.css, which look.css loads,") && names_seconds(&why, 2.5), "{why}");
+}
+
+#[test]
 fn a_style_file_that_is_slow_only_once_is_not_blamed() {
     let n = AtomicUsize::new(0);
     let s = site(move |path, c| {

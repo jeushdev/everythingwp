@@ -1,8 +1,7 @@
 //! Sentences about single visits that were far slower than the rest, which a middle time hides.
 
-use crate::checks::{capital, number_word};
 use crate::facts::*;
-use crate::text::{list, seconds, seconds_long};
+use crate::text::{capital, list, number_word, seconds, seconds_long};
 
 /// Longer than this is far from the middle.
 fn far(middle: f64) -> f64 {

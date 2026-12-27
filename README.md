@@ -145,7 +145,7 @@ listed is enough.
 | Browser caching | A year or longer for files that never change | Address |
 | Size of files named in the page | On a phone, flagged above 5,000 KiB. Names videos that start by themselves. Never called fine, because styles and scripts load more | Address |
 | Images | No image over 300 KB\* on a phone, and a hint if the first big one is set to load late | Address |
-| Scripts and styles | No scripts that hold up the page, at most 5 style files\*, and none so slow that nothing shows within 1.8 s | Address |
+| Scripts and styles | No scripts that hold up the start of the page, at most 5 style files\*, and none so slow that nothing shows within 1.8 s | Address |
 | Missing files | The page names no files that are gone\* | Address |
 | Redirects | Fewer than two, and none that makes the wait too long\* | Address |
 | Google speed score | 90 or more | Google key |
@@ -267,6 +267,8 @@ that and doesn't guess. An AI never decides the result.
 - The site's speed for visitors in another part of the world. It measures from your computer.
 - Videos, embeds, fonts and other files that styles or scripts load, or images larger than their
   place on the screen. Google's test covers these.
+- A page that stays hidden until a script shows it, which some themes and page builders do. Only a
+  browser can tell when it appears.
 - Hacked files.
 
 ### How the answers are checked
@@ -276,7 +278,7 @@ the code is also compared with something outside it, and a difference fails the 
 
 | Part of the audit | Compared with |
 | --- | --- |
-| Files, images, sizes, compression, browser caching, missing files, redirects and waiting times | Real Chrome as a phone, on 47 awkward pages and a WordPress site |
+| Files, images, sizes, compression, browser caching, missing files, redirects and waiting times | Real Chrome as a phone, on 59 awkward pages and a WordPress site |
 | A file that keeps the page blank | When real Chrome first shows something |
 | Facts from Site Health, a login and the server script | What a practice WordPress says it really runs with |
 | The cause and the list of problems | Faults planted in that WordPress one at a time. Each has to be found, and nothing else |

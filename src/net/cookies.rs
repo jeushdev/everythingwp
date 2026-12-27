@@ -176,6 +176,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_change_is_worth_asking_again_for() {
+        let mut jar = Jar::default();
+        let mut changes = |lines: &[&'static str]| {
+            let mut r = Response::empty("https://x.test/");
+            for line in lines {
+                r.headers.append("set-cookie", hyper::header::HeaderValue::from_static(line));
+            }
+            jar.store(&r)
+        };
+        assert!(!changes(&[]) && !changes(&["a=1; Max-Age=0"]));
+        assert!(changes(&["a=1"]) && !changes(&["a=1"]) && changes(&["a=2"]));
+        assert!(changes(&["a=2", "b=1"]) && changes(&["b=2", "a=2"]), "one change is enough");
+        assert!(changes(&["a=2; Max-Age=0"]) && !changes(&["a=2; Max-Age=0"]));
+    }
+
+    #[test]
+    fn an_odd_path_or_domain_is_passed_over() {
+        let j = jar("https://x.test/shop/", &["a=1; Path=shop", "b=1; Domain="]);
+        assert_eq!((sent(&j, "https://x.test/shop/").as_str(), sent(&j, "https://x.test/").as_str()), ("a=1; b=1", ""));
+    }
+
+    #[test]
     fn a_site_cant_fill_the_memory() {
         let many: Vec<String> = (0..500).map(|i| format!("c{i}=1")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();

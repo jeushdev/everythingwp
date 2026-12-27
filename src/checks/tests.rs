@@ -49,7 +49,7 @@ fn an_image_we_cannot_size_is_never_called_large() {
         let mut f = FactSet::default();
         f.put(&PAGE_BYTES, files.iter().map(|x| x.bytes).sum(), Source::Address);
         f.put(&FILES, files, Source::Address);
-        let (i, p) = (image_files(&f).unwrap(), page_size(&f).unwrap());
+        let (i, p) = (files::image_files(&f).unwrap(), files::page_size(&f).unwrap());
         (i.status, i.value, p.status, p.value, p.fix.is_some())
     };
     let mb = 1024 * 1024;
@@ -81,7 +81,7 @@ fn files_kept_briefly_are_not_called_unkept() {
         };
         let mut f = FactSet::default();
         f.put(&FILES, times.iter().map(file).collect(), Source::Address);
-        let out = browser_cache(&f, true).unwrap();
+        let out = files::browser_cache(&f, true).unwrap();
         (out.status, out.value, out.fix.map(|x| (x.title, x.why)))
     };
     let week = Some(7 * DAY);
@@ -103,10 +103,10 @@ fn files_kept_briefly_are_not_called_unkept() {
 fn php_memory_is_judged_by_what_the_site_runs() {
     let mut f = FactSet::default();
     f.put(&MEMORY_LIMIT, 256 * MB, Source::Dashboard);
-    assert_eq!(memory(&f).unwrap().status, Status::Good);
+    assert_eq!(wordpress::memory(&f).unwrap().status, Status::Good);
     let shop = Extension { name: "WooCommerce".into(), version: None, update: None, active: true };
     f.put(&PLUGINS, vec![shop], Source::Dashboard);
-    assert_eq!(memory(&f).unwrap().status, Status::Problem);
+    assert_eq!(wordpress::memory(&f).unwrap().status, Status::Problem);
 }
 
 #[test]
@@ -114,6 +114,6 @@ fn a_large_site_health_total_is_judged_by_wordpress() {
     let mut f = FactSet::default();
     f.put(&AUTOLOAD_STATUS, Health::Critical, Source::Dashboard);
     f.put(&AUTOLOAD_BYTES, 2 * MB, Source::Dashboard);
-    let out = autoload(&f).unwrap();
+    let out = database::autoload(&f).unwrap();
     assert_eq!((out.status, out.value.as_str()), (Status::Problem, "About 2 MB"));
 }

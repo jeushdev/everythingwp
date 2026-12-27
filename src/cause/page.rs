@@ -1,9 +1,9 @@
 //! The server answers fast. Is the page itself the problem?
 
 use super::{Kind, Look, PAINT_LIMIT, Sure, Verdict, again, plain};
-use crate::checks::{self, Group, capital, fix, number_word};
+use crate::checks::{self, Group, fix};
 use crate::facts::*;
-use crate::text::{bytes, seconds_long};
+use crate::text::{bytes, capital, number_word, seconds_long};
 
 /// Videos below this aren't worth a sentence in the summary. Our own limit.
 const HEAVY_VIDEO: u64 = 2 * 1024 * 1024;

@@ -380,26 +380,83 @@ async fn fetch(client: &Client, file: &html::NamedFile, page: &Url, limits: Limi
     }
 }
 
+/// A file that holds the page up, after the styles that lead to it.
+struct Held {
+    chain: Vec<html::NamedFile>,
+    ms: f64,
+}
+
+/// How deep and how many styles that load other styles are followed.
+const IMPORT_DEPTH: usize = 3;
+const MOST_IMPORTS: usize = 12;
+
+/// Follows styles that load other styles. Browsers only learn about those once the first one has
+/// arrived, so the times add up.
+async fn follow_imports(client: &Client, styles: Vec<(&html::NamedFile, &Response, f64)>, page: &Url) -> Vec<Held> {
+    let loads = |chain: &[html::NamedFile], r: &Response, ms: f64| -> Vec<(Vec<html::NamedFile>, f64)> {
+        let text = r.text();
+        let known = |u: &Url| chain.iter().any(|f| f.url == *u);
+        html::imports(&text)
+            .into_iter()
+            .filter_map(|address| r.url.join(address).ok())
+            .filter(|u| matches!(u.scheme(), "http" | "https") && !known(u))
+            .map(|url| {
+                let next = html::NamedFile { url, kind: FileKind::Style, unsure: false };
+                (chain.iter().cloned().chain([next]).collect(), ms)
+            })
+            .collect()
+    };
+    let mut next: Vec<_> = styles.iter().flat_map(|(file, r, ms)| loads(&[(*file).clone()], r, *ms)).collect();
+    let mut held = vec![];
+    for _ in 0..IMPORT_DEPTH {
+        next.truncate(MOST_IMPORTS - held.len());
+        let tries = next.into_iter().map(|(chain, before)| async move {
+            let (response, ms) = fetch(client, &chain[chain.len() - 1], page, AGAIN_LIMIT).await;
+            (chain, before, response, ms)
+        });
+        next = vec![];
+        for (chain, before, response, ms) in futures_util::future::join_all(tries).await {
+            let all = before + ms;
+            if let Some(r) = response.filter(|r| r.status == 200) {
+                next.extend(loads(&chain, &r, all));
+            }
+            // When the time went on the style that loads it, that one is to blame.
+            if ms >= all / 4.0 {
+                held.push(Held { chain, ms: all });
+            }
+        }
+    }
+    held
+}
+
 /// Times the slowest files that hold the page up twice more, because one slow download proves
 /// little, and returns the slowest by its middle time.
-async fn slowest_blocking(client: &Client, mut slow: Vec<(&html::NamedFile, f64)>, page: &Url) -> Option<SlowFile> {
-    slow.sort_by(|a, b| b.1.total_cmp(&a.1));
+async fn slowest_blocking(client: &Client, mut slow: Vec<Held>, page: &Url) -> Option<SlowFile> {
+    slow.retain(|h| h.ms > HOLDS_UP);
+    slow.sort_by(|a, b| b.ms.total_cmp(&a.ms));
     slow.truncate(3);
-    let timed = slow.into_iter().map(|(file, first)| async move {
-        let mut tries = vec![(first, true)];
+    let timed = slow.into_iter().map(|held| async move {
+        let mut tries = vec![(held.ms, true)];
         for _ in 0..2 {
-            let (response, ms) = fetch(client, file, page, AGAIN_LIMIT).await;
-            tries.push((ms, response.is_some()));
+            let (mut all, mut arrived) = (0.0, true);
+            for file in &held.chain {
+                let (response, ms) = fetch(client, file, page, AGAIN_LIMIT).await;
+                all += ms;
+                arrived &= response.is_some();
+            }
+            tries.push((all, arrived));
         }
         tries.sort_by(|a, b| a.0.total_cmp(&b.0));
-        (file, tries[1])
+        (held.chain, tries[1])
     });
     let timed = futures_util::future::join_all(timed).await;
-    let (file, (ms, arrived)) = timed.into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+    let (chain, (ms, arrived)) = timed.into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+    let (file, before) = chain.split_last()?;
     (ms > HOLDS_UP).then(|| SlowFile {
         name: text::file_name(file.url.path()),
         kind: file.kind,
         from: (owner(&file.url) != owner(page)).then(|| text::clean(file.url.host_str().unwrap_or_default(), 60)),
+        through: before.last().map(|f| text::file_name(f.url.path())),
         ms: ms.round(),
         arrived,
     })
@@ -449,12 +506,16 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let mut missing = vec![];
     let mut stored = vec![];
     let mut slow = vec![];
+    let mut styles = vec![];
     for (i, response, ms) in &results {
         let named = &parts.files[*i];
         // Even a file that isn't there holds the page up until the server has said so.
-        if *ms > HOLDS_UP && (parts.blocking_scripts.contains(&named.url) || parts.blocking_styles.contains(&named.url))
-        {
-            slow.push((named, *ms));
+        let style = parts.blocking_styles.contains(&named.url);
+        if style || parts.blocking_scripts.contains(&named.url) {
+            slow.push(Held { chain: vec![named.clone()], ms: *ms });
+        }
+        if let Some(r) = response.as_ref().filter(|r| style && r.status == 200) {
+            styles.push((named, r, *ms));
         }
         let r = match response {
             Some(r) if r.status == 200 => r,
@@ -489,6 +550,7 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     f.put(&FILES_SKIPPED, skipped, source);
     f.put(&FILES, files, source);
     f.put(&MISSING_FILES, missing, source);
+    slow.extend(follow_imports(client, styles, page_url).await);
     if let Some(file) = slowest_blocking(client, slow, page_url).await {
         f.put(&SLOW_BLOCKING_FILE, file, source);
     }

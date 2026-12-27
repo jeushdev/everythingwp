@@ -157,7 +157,7 @@ mod tests {
         ] {
             assert!(!is_public(ip(s)), "{s} must be refused");
         }
-        for s in ["1.1.1.1", "172.32.0.1", "2606:4700::1111", "2a00:1450::1", "64:ff9b::101:101"] {
+        for s in ["1.1.1.1", "172.32.0.1", "2606:4700::1111", "2a00:1450::1", "64:ff9b::101:101", "::ffff:1.1.1.1"] {
             assert!(is_public(ip(s)), "{s} is public");
         }
     }
@@ -182,7 +182,30 @@ mod tests {
     }
 
     #[test]
+    fn some_addresses_stay_closed_even_when_named() {
+        for s in [
+            "169.254.169.254",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "ff02::1",
+            "fe80::1",
+            "febf::1",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(never(ip(s)), "{s}");
+        }
+        for s in ["127.0.0.1", "192.168.0.1", "::1", "fc00::1", "fec0::1", "::ffff:127.0.0.1"] {
+            assert!(!never(ip(s)), "{s}");
+        }
+    }
+
+    #[test]
     fn typed_addresses() {
+        for good in ["127.0.0.1:80", "[::1]:80", "[::1]", "example.com?a:b", "http://127.0.0.1"] {
+            assert!(parse_typed(good).is_ok(), "{good}");
+        }
         assert_eq!(parse_typed("Example.com/shop#x").unwrap().0.as_str(), "https://example.com/shop");
         assert_eq!(parse_typed("localhost:8080").unwrap().0.as_str(), "https://localhost:8080/");
         assert!(!parse_typed("http://example.com").unwrap().1);
@@ -194,6 +217,11 @@ mod tests {
             "javascript:alert(1)",
             "data:text/html,x",
             "https://u:p@a.com",
+            "https://u@a.com",
+            "https://:p@a.com",
+            "example.com:",
+            ":80",
+            "example.com:80a",
         ] {
             assert!(parse_typed(bad).is_err(), "{bad}");
         }

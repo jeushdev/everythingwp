@@ -106,7 +106,7 @@ fn wordpresss_own_word_on_a_page_cache_proves_nothing() {
     let value = |status: Health| {
         let mut site = FactSet::default();
         site.put(&CACHE_STATUS, status, Source::Dashboard);
-        let out = page_cache(&FactSet::default(), &site).unwrap();
+        let out = super::super::page::page_cache(&FactSet::default(), &site).unwrap();
         assert_eq!(out.status, Info);
         out.value
     };
@@ -258,7 +258,7 @@ fn files_that_hold_the_page_up() {
     let how = |wordpress: bool| {
         let mut f = FactSet::default();
         with(1, 0, FileKind::Script, 1, 1)(&mut f);
-        blocking(&f, wordpress).unwrap().fix.unwrap().how
+        super::super::blocking::blocking(&f, wordpress).unwrap().fix.unwrap().how
     };
     assert!(how(true).starts_with("Caching plugins such as WP Rocket"));
     assert!(how(false).starts_with("Add “defer” to scripts that can wait"));
@@ -266,9 +266,16 @@ fn files_that_hold_the_page_up() {
 
 #[test]
 fn a_slow_blocking_file_is_named_with_its_kind_and_its_server() {
-    let with = |kind: FileKind, from: Option<&str>, arrived: bool| {
+    let with = |kind: FileKind, from: Option<&str>, through: Option<&str>, arrived: bool| {
         let r = check("blocking-files", &|f| {
-            let slow = SlowFile { name: "a".into(), kind, from: from.map(Into::into), ms: 3000.0, arrived };
+            let slow = SlowFile {
+                name: "a".into(),
+                kind,
+                from: from.map(Into::into),
+                through: through.map(Into::into),
+                ms: 3000.0,
+                arrived,
+            };
             f.put(&TIMING, answers(0.0, 100.0, 0.0), A);
             f.put(&BLOCKING_SCRIPTS, 0, A);
             f.put(&BLOCKING_STYLES, 1, A);
@@ -278,12 +285,16 @@ fn a_slow_blocking_file_is_named_with_its_kind_and_its_server() {
         assert_eq!(r.status, Problem);
         (r.value, r.fix.unwrap().how)
     };
-    let (value, how) = with(FileKind::Style, None, true);
+    let (value, how) = with(FileKind::Style, None, None, true);
     assert!(value.ends_with(". The style file a takes 3.0 seconds"), "{value}");
     assert!(how.starts_with("Open the file's address in a browser."), "{how}");
-    let (value, how) = with(FileKind::Script, Some("cdn.test"), false);
+    let (value, how) = with(FileKind::Script, Some("cdn.test"), None, false);
     assert!(value.ends_with(". The script a from cdn.test hadn't arrived after 3.0 seconds"), "{value}");
     assert!(how.starts_with("It comes from another company's server."), "{how}");
+    let (value, how) = with(FileKind::Style, Some("fonts.test"), Some("theme.css"), true);
+    let said = ". The style file a from fonts.test, which theme.css loads, arrives 3.0 seconds after the page";
+    assert!(value.ends_with(said), "{value}");
+    assert!(how.starts_with("Another style file loads it"), "{how}");
 }
 
 #[test]

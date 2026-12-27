@@ -119,6 +119,16 @@ pub fn version_parts(v: &str) -> Vec<u32> {
     digits.split('.').filter_map(|p| p.parse().ok()).collect()
 }
 
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
+pub fn number_word(n: usize) -> String {
+    const WORDS: [&str; 11] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    WORDS.get(n).map_or_else(|| n.to_string(), |w| (*w).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,8 +136,20 @@ mod tests {
     #[test]
     fn site_text_loses_control_codes_and_hidden_characters() {
         assert_eq!(clean("\u{1b}[31mred\u{7}\u{202e}  x\n\ty", 80), "[31mred x y");
-        assert_eq!(clean("abcdef", 3), "abc…");
+        assert_eq!((clean("abcdef", 3).as_str(), clean("abc", 3).as_str()), ("abc…", "abc"));
+        assert_eq!((clean("a b c", 4).as_str(), clean("a b c", 5).as_str()), ("a b…", "a b c"));
         assert_eq!(clean("tag\u{E0041}s", 9), "tags");
+    }
+
+    #[test]
+    fn a_file_is_read_up_to_its_limit() {
+        let path = std::env::temp_dir().join(format!("ewp-read-{}", std::process::id()));
+        std::fs::write(&path, b"12345").unwrap();
+        assert_eq!(read_file(&path, 5).unwrap(), b"12345");
+        assert!(read_file(&path, 4).unwrap_err().contains("is over 4 bytes"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(read_file(&path, 5).unwrap_err().starts_with("There's no file at"));
+        assert!(read_file(&std::env::temp_dir(), 5).unwrap_err().ends_with("isn't a normal file."));
     }
 
     #[test]
@@ -136,6 +158,12 @@ mod tests {
         assert_eq!(seconds_long(41.0), "under 0.1 seconds");
         assert_eq!(bytes(4_823_449), "4.6 MB");
         assert_eq!(bytes(900 * 1024), "900 KB");
+        assert_eq!((bytes(1023), bytes(2048), bytes(3 << 30)), ("1023 bytes".into(), "2 KB".into(), "3.0 GB".into()));
+        assert_eq!(
+            (duration(30), duration(3540), duration(7200)),
+            ("1 minute".into(), "59 minutes".into(), "2 hours".into())
+        );
+        assert_eq!((duration(82_800), duration(172_800)), ("23 hours".into(), "2 days".into()));
         assert_eq!(list(&["a".into(), "b".into(), "c".into()]), "a, b and c");
         assert_eq!(version_parts("8.3.6 64bit"), vec![8, 3, 6]);
         assert_eq!(file_name("https://x.test/a/ph%20oto.jpg?v=1"), "ph oto.jpg");
