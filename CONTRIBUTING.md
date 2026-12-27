@@ -34,8 +34,8 @@ Facts go one way, from collecting to reporting:
 1. `src/collect/` gathers facts from the address, the dashboard, a login, the server or Google.
 2. `src/facts.rs` holds them. Every fact says where it came from.
 3. `src/checks.rs` turns facts into results with a value, a source and a limit.
-4. `src/cause/` decides what explains the slowness. `weigh` in `mod.rs` asks one question after
-   another, and each question has a file.
+4. `src/cause.rs` decides what explains the slowness. `weigh` in `src/cause.rs` asks one question after
+   another, and each question has a file in `src/cause/`.
 5. `src/report/` writes it down. Reports never work anything out.
 
 `src/net/` makes every request, and refuses private network addresses even after a redirect.
