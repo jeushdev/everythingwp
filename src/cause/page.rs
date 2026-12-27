@@ -1,11 +1,35 @@
 //! The server answers fast. Is the page itself the problem?
 
-use super::{Kind, Look, Sure, Verdict, again, plain};
+use super::{Kind, Look, PAINT_LIMIT, Sure, Verdict, again, plain};
 use crate::checks::{self, Group, capital, fix, number_word};
 use crate::facts::*;
 use crate::text::{bytes, seconds_long};
 
 impl Look<'_> {
+    /// Browsers wait for one slow script or style before they show anything.
+    pub(super) fn held_up(&self) -> Option<Verdict> {
+        let slow = checks::held_up(self.f)?;
+        let sure = Sure::Likely;
+        Some(Verdict {
+            kind: Kind::HeldUp,
+            sure: Some(sure),
+            headline: format!("One slow file keeps your {} blank", self.name),
+            summary: format!(
+                "The page itself arrives in {}, which is good, but browsers show nothing until {} has arrived. {}. Something should be on screen within {} seconds.",
+                seconds_long(self.own),
+                slow.label(),
+                if slow.arrived {
+                    format!("That takes {}", seconds_long(slow.ms))
+                } else {
+                    format!("It hadn't arrived after {}", seconds_long(slow.ms))
+                },
+                PAINT_LIMIT / 1000.0
+            ),
+            reasons: vec![],
+            fixes: vec![checks::slow_file_fix(&slow, sure.group())],
+        })
+    }
+
     pub(super) fn page_itself(&self) -> Verdict {
         let mut v = self.page_contents();
         if self.f.uncached().is_none() {

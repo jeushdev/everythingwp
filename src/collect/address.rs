@@ -67,7 +67,7 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
         return page;
     };
     let parts = html::read(&first.response.text(), &first.response.url);
-    if let Some(bad) = problem_with(&first.response, &parts.title) {
+    if let Some(bad) = problem_with(&first.response) {
         page.visit = bad;
         return page;
     }
@@ -108,7 +108,7 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
     // Phones can get another page than the one we timed. If the site turns this request away,
     // the first page is still a real one.
     let phone = client.follow(first.response.url.clone(), &as_phone(FileKind::Page, &start), PAGE_LIMIT).await.ok();
-    let phone = phone.filter(|p| problem_with(&p.response, "").is_none());
+    let phone = phone.filter(|p| problem_with(&p.response).is_none());
     match phone.map(|p| (html::read(&p.response.text(), &p.response.url), p)) {
         Some((parts, page)) if parts.looks_like_html => measure_files(client, f, &page, &parts).await,
         _ => measure_files(client, f, &first, &parts).await,
@@ -128,8 +128,13 @@ fn wordpress_seen(r: &Response) -> bool {
         .any(|s| text.contains(s))
 }
 
-fn problem_with(r: &Response, title: &str) -> Option<Visit> {
-    if let Some(why) = cache::blocked(r, title) {
+/// Pages above this are never a bot check, so they aren't searched for one.
+const SMALL_PAGE: usize = 100_000;
+
+fn problem_with(r: &Response) -> Option<Visit> {
+    let small = r.body.len() < SMALL_PAGE;
+    let (title, empty) = if small { html::title_and_emptiness(&r.text()) } else { Default::default() };
+    if let Some(why) = cache::blocked(r, &title) {
         return Some(Visit::Blocked(why));
     }
     if r.status != 200 {
@@ -141,6 +146,12 @@ fn problem_with(r: &Response, title: &str) -> Option<Visit> {
     }
     if r.body.iter().all(u8::is_ascii_whitespace) {
         return Some(Visit::Failed("The page is empty.".into()));
+    }
+    if empty {
+        return Some(Visit::Blocked(
+            "The answer held no page, only a script that loads another one, as bot checks do. If a browser ends up at another address, test that one."
+                .into(),
+        ));
     }
     None
 }
@@ -243,12 +254,10 @@ async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, V
 async fn visit(client: &Client, url: Url, pause: Duration) -> Result<Followed, Visit> {
     tokio::time::sleep(pause).await;
     let done = client.follow(url, &[], PAGE_LIMIT).await.map_err(|e| Visit::Failed(e.to_string()))?;
-    if done.response.status != 200 {
-        let code = done.response.status;
-        return Err(problem_with(&done.response, "")
-            .unwrap_or(Visit::Failed(format!("The page answered with error code {code}."))));
+    match problem_with(&done.response) {
+        Some(bad) => Err(bad),
+        None => Ok(done),
     }
-    Ok(done)
 }
 
 fn sample(f: &Followed) -> Sample {
@@ -307,6 +316,50 @@ fn owner(url: &Url) -> String {
     }
 }
 
+/// A file that holds the page up is timed again when it took longer than this.
+const HOLDS_UP: f64 = 1000.0;
+const AGAIN_LIMIT: Limits = Limits { time: Duration::from_secs(10), ..FILE_LIMIT };
+
+/// One try at a file: the answer, if any, and the time a browser would have waited for it.
+async fn fetch(client: &Client, file: &html::NamedFile, page: &Url, limits: Limits) -> (Option<Response>, f64) {
+    let began = Instant::now();
+    match client.follow(file.url.clone(), &as_phone(file.kind, page), limits).await {
+        Ok(done) => {
+            let r = done.response;
+            // A browser is already connected to the page's own server.
+            let connect = if r.url.origin() == page.origin() { 0.0 } else { r.connect_ms };
+            let ms = done.redirect_ms + connect + r.server_ms + r.body_ms;
+            (Some(r), ms)
+        }
+        Err(_) => (None, began.elapsed().as_secs_f64() * 1000.0),
+    }
+}
+
+/// Times the slowest files that hold the page up twice more, because one slow download proves
+/// little, and returns the slowest by its middle time.
+async fn slowest_blocking(client: &Client, mut slow: Vec<(&html::NamedFile, f64)>, page: &Url) -> Option<SlowFile> {
+    slow.sort_by(|a, b| b.1.total_cmp(&a.1));
+    slow.truncate(3);
+    let timed = slow.into_iter().map(|(file, first)| async move {
+        let mut tries = vec![(first, true)];
+        for _ in 0..2 {
+            let (response, ms) = fetch(client, file, page, AGAIN_LIMIT).await;
+            tries.push((ms, response.is_some()));
+        }
+        tries.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (file, tries[1])
+    });
+    let timed = futures_util::future::join_all(timed).await;
+    let (file, (ms, arrived)) = timed.into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+    (ms > HOLDS_UP).then(|| SlowFile {
+        name: text::file_name(file.url.path()),
+        kind: file.kind,
+        from: (owner(&file.url) != owner(page)).then(|| text::clean(file.url.host_str().unwrap_or_default(), 60)),
+        ms: ms.round(),
+        arrived,
+    })
+}
+
 async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts: &html::PageParts) {
     let source = Source::Address;
     let page_url = &first.response.url;
@@ -315,13 +368,12 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let total = std::sync::atomic::AtomicU64::new(0);
     let total = &total;
 
-    let results: Vec<(usize, Option<Response>)> = futures_util::stream::iter(parts.files.iter().enumerate())
+    let results: Vec<(usize, Option<Response>, f64)> = futures_util::stream::iter(parts.files.iter().enumerate())
         .map(|(i, file)| async move {
             if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
-                return (i, None);
+                return (i, None, 0.0);
             }
-            let got = client.follow(file.url.clone(), &as_phone(file.kind, page_url), FILE_LIMIT).await.ok();
-            let got = got.map(|g| g.response).filter(|r| r.status == 200);
+            let (got, ms) = fetch(client, file, page_url, FILE_LIMIT).await;
             if let Some(r) = &got {
                 total.fetch_add(r.sent_bytes, std::sync::atomic::Ordering::Relaxed);
             }
@@ -334,6 +386,7 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
                     }
                     r
                 }),
+                ms,
             )
         })
         .buffer_unordered(4)
@@ -345,11 +398,25 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let mut skipped = parts.too_many as u64;
     let mut sizes: HashMap<&Url, u64> = HashMap::new();
     let mut small: Option<(&Url, u64)> = None;
-    for (i, response) in &results {
+    let mut missing = vec![];
+    let mut slow = vec![];
+    for (i, response, ms) in &results {
         let named = &parts.files[*i];
-        let Some(r) = response else {
-            skipped += 1;
-            continue;
+        // Even a file that isn't there holds the page up until the server has said so.
+        if *ms > HOLDS_UP && (parts.blocking_scripts.contains(&named.url) || parts.blocking_styles.contains(&named.url))
+        {
+            slow.push((named, *ms));
+        }
+        let r = match response {
+            Some(r) if r.status == 200 => r,
+            Some(r) if matches!(r.status, 404 | 410) => {
+                missing.push(MissingFile { name: text::file_name(named.url.path()), kind: named.kind });
+                continue;
+            }
+            _ => {
+                skipped += 1;
+                continue;
+            }
         };
         let own = owner(&named.url) == page_owner;
         let mut file = describe(r, named.kind, own, text::file_name(named.url.path()));
@@ -366,6 +433,10 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     f.put(&PAGE_BYTES, files.iter().map(|x| x.bytes).sum::<u64>(), source);
     f.put(&FILES_SKIPPED, skipped, source);
     f.put(&FILES, files, source);
+    f.put(&MISSING_FILES, missing, source);
+    if let Some(file) = slowest_blocking(client, slow, page_url).await {
+        f.put(&SLOW_BLOCKING_FILE, file, source);
+    }
     f.put(&BLOCKING_SCRIPTS, parts.blocking_scripts.len() as u64, source);
     f.put(&BLOCKING_STYLES, parts.blocking_styles.len() as u64, source);
 

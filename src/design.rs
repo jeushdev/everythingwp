@@ -1,5 +1,5 @@
 //! The optional design section. It holds only what Google's test can measure. These checks are
-//! extra to the 24 and never explain a slow site.
+//! extra to the 25 and never explain a slow site.
 
 use crate::checks::{Area, CheckResult, Fix, Group, Status, fix};
 use crate::facts::*;
@@ -146,7 +146,7 @@ mod tests {
         let with = cause::diagnose(&bad, &all, day);
         assert_eq!((with.kind, &with.headline, &with.summary), (without.kind, &without.headline, &without.summary));
         assert_eq!(with.fixes[..without.fixes.len()], without.fixes[..]);
-        assert_eq!(checks::tally(&all).total, 24);
+        assert_eq!(checks::tally(&all).total, 25);
     }
 
     #[test]

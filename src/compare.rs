@@ -267,7 +267,12 @@ fn amount(id: &str, f: &FactSet) -> Option<f64> {
             (2 * unkept.len() + short.len()) as f64
         }),
         "page-size" => f.get(&PAGE_BYTES).map(|b| b as f64),
-        "blocking-files" => Some((f.get(&BLOCKING_SCRIPTS)? + f.get(&BLOCKING_STYLES)?) as f64),
+        "blocking-files" => {
+            // One file that keeps the page blank matters more than any number of quick ones.
+            let held = if checks::held_up(f).is_some() { 1000 } else { 0 };
+            Some((f.get(&BLOCKING_SCRIPTS)? + f.get(&BLOCKING_STYLES)? + held) as f64)
+        }
+        "missing-files" => f.get(&MISSING_FILES).map(|v| v.len() as f64),
         "redirects" => f.get(&REDIRECTS).map(|n| n as f64),
         "plugins" => Some((f.get(&PLUGINS_OUTDATED)? + f.get(&PLUGINS_INACTIVE)?) as f64),
         "autoloaded-options" => f.get(&AUTOLOAD_BYTES).map(|n| n as f64),

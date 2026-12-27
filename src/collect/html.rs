@@ -177,6 +177,33 @@ pub fn read(text: &str, page: &Url) -> PageParts {
     parts
 }
 
+/// The title of a page, and whether the page has nothing to show and only a script that loads
+/// something else, such as a bot check that sends the visitor back once it is satisfied.
+pub fn title_and_emptiness(text: &str) -> (String, bool) {
+    let doc = Html::parse_document(text);
+    let select = |s: &str| Selector::parse(s).expect("fixed selector");
+    let title = doc.select(&select("title")).next().map(|t| t.text().collect()).unwrap_or_default();
+    // A page that scripts fill in has at least a style, a module or something to look at.
+    let real = "a[href], img, svg, video, iframe, link[rel~=stylesheet], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest], script[type=module]";
+    if doc.select(&select(real)).any(|e| !inside_noscript(&e)) {
+        return (title, false);
+    }
+    let hidden = ["script", "style", "noscript", "template", "title"];
+    let words: usize = doc
+        .tree
+        .nodes()
+        .filter(|n| !n.ancestors().filter_map(ElementRef::wrap).any(|a| hidden.contains(&a.value().name())))
+        .filter_map(|n| n.value().as_text().map(|t| t.split_whitespace().count()))
+        .sum();
+    let moves = doc.select(&select("script")).any(|s| {
+        let code: String = s.text().flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
+        let sets = |what: &str| code.match_indices(what).any(|(at, _)| !code[at + what.len()..].starts_with('='));
+        ["location.reload(", "location.replace(", "location.assign(", ".submit("].iter().any(|c| code.contains(c))
+            || ["location.href=", "location="].iter().any(|c| sets(c))
+    });
+    (title, moves && words <= 60)
+}
+
 /// The file a phone would take for an image, and whether the image is set to load late.
 fn chosen_image(e: &ElementRef) -> Option<(images::Choice, bool)> {
     let v = e.value();
@@ -244,6 +271,23 @@ mod tests {
         assert_eq!(p.blocking_scripts.len(), 1);
         assert_eq!(p.blocking_styles.len(), 1);
         assert_eq!(p.files.len(), 7);
+    }
+
+    #[test]
+    fn a_page_with_only_a_script_that_loads_another_is_noticed() {
+        let empty = |html: &str| title_and_emptiness(html).1;
+        assert!(empty("<h1>Please wait</h1><form id=f></form><script>document.getElementById('f').submit()</script>"));
+        assert!(empty("<script src=/aes.js></script><script>document.cookie='a=1'; location.href = '/?i=1';</script>"));
+        assert!(empty("<script>setTimeout(function(){ window.location.reload(); }, 5000)</script>Please wait"));
+        let real = [
+            "<script>if (location.href == '/a') track()</script><p>Closed today</p>",
+            "<div id=root></div><script type=module src=/app.js></script><script>onerror=()=>location.reload()</script>",
+            "<p>Our bakery</p><a href=/menu>Menu</a><script>function again(){location.reload()}</script>",
+        ];
+        for page in real {
+            assert!(!empty(page), "{page}");
+        }
+        assert!(!empty(&format!("<p>{}</p><script>location.reload()</script>", "word ".repeat(100))));
     }
 
     #[test]

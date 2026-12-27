@@ -1,6 +1,6 @@
 //! Sites whose right answer is known. The report has to give that answer.
 
-use crate::site::{Run, audit, page, site, site_that_reads};
+use crate::site::{Run, audit, page, send, site, site_that_reads};
 use std::io::Write;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -152,4 +152,73 @@ fn a_site_without_wordpress_gets_no_wordpress_advice() {
     for word in ["Caching plugins", "WordPress dashboard", "WordPress adds a version"] {
         assert!(!report.contains(word), "{word}");
     }
+}
+
+const HEAD: &str = "<head><link rel=stylesheet href=/look.css></head><p>hello</p>";
+
+#[test]
+fn a_slow_style_file_that_keeps_the_page_blank_is_the_cause() {
+    let s = site(|path, c| {
+        if path == "/look.css" {
+            wait(2500);
+            return send(c, "Content-Type: text/css\r\n", b"p{color:red}");
+        }
+        page(c, HEAD);
+    });
+    let r = audit(&s, "/");
+    let (kind, headline, why) = cause(&r);
+    assert_eq!((kind.as_str(), headline.as_str()), ("held_up", "One slow file keeps your home page blank"));
+    assert!(why.contains("look.css") && names_seconds(&why, 2.5), "{why}");
+    let v = r.json();
+    assert!(v["problems"].to_string().contains("blocking-files"));
+    assert!(v["fix_first"].to_string().contains("Speed up the file that keeps the page blank"));
+}
+
+#[test]
+fn a_style_file_that_is_slow_only_once_is_not_blamed() {
+    let n = AtomicUsize::new(0);
+    let s = site(move |path, c| {
+        if path == "/look.css" {
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                wait(2500);
+            }
+            return send(c, "Content-Type: text/css\r\n", b"p{color:red}");
+        }
+        page(c, HEAD);
+    });
+    assert_eq!(cause(&audit(&s, "/")).0, "no_speed_problem");
+}
+
+#[test]
+fn a_bot_check_with_a_normal_status_is_not_audited_as_the_page() {
+    let checks = [
+        "<title>One moment, please...</title><h1>Please wait while your request is being verified...</h1><script>var a='wsidchk'</script>",
+        "<script src=/aes.js></script><script>document.cookie='__test=1'; location.href='/?i=1';</script>",
+    ];
+    for check in checks {
+        let s = site(move |_, c| page(c, check));
+        let v = audit(&s, "/").json();
+        assert_eq!(v["likely_cause"]["kind"], "blocked", "{check}");
+    }
+}
+
+#[test]
+fn missing_files_are_named() {
+    let s = site(|path, c| {
+        if path.starts_with("/gone") {
+            let _ = write!(c, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        } else if path.starts_with("/busy") {
+            let _ = write!(c, "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+        } else {
+            page(c, "<script defer src=/gone.js></script><img src=/gone.png><img src=/busy.png><p>hello</p>");
+        }
+    });
+    let r = audit(&s, "/");
+    let problems = r.json()["problems"].to_string();
+    assert!(problems.contains("2 files: gone.js and gone.png"), "{problems}");
+    let report = r.file("report-technical.html");
+    assert!(
+        report.contains("without 1 file we couldn't measure")
+            || report.contains("without 1 file we couldn&#39;t measure")
+    );
 }

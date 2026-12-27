@@ -67,11 +67,13 @@ keys! {
     PRIVATE_PAGE: bool = "page.private_page", "A cart, checkout or account page, which should not be cached";
     FILES: Vec<PageFile> = "page.files", "Files named in the page";
     FILES_SKIPPED: u64 = "page.files_skipped", "Files that could not be measured";
+    MISSING_FILES: Vec<MissingFile> = "page.missing_files", "Files named in the page that don't exist (code 404 or 410)";
     PAGE_BYTES: u64 = "page.bytes", "Total size of the page and the files it names";
     PLAIN_TEXT_FILES: u64 = "page.uncompressed_files", "Text files sent without compression";
     MAIN_IMAGE_LATE: bool = "page.main_image_late", "The first large image is set to load late";
     BLOCKING_SCRIPTS: u64 = "page.blocking_scripts", "Scripts in the head without defer or async";
     BLOCKING_STYLES: u64 = "page.blocking_styles", "Style files for every device";
+    SLOW_BLOCKING_FILE: SlowFile = "page.slow_blocking_file", "The slowest file that the page can't show without, when it takes over a second";
     SMALL_FILE_MS: f64 = "page.small_file_ms", "The server's own answer for one small file, in milliseconds";
     SERVER_TIMING: String = "page.server_timing", "The site's Server-Timing label";
     // Google's test of one page
@@ -267,6 +269,27 @@ pub struct PageFile {
     /// An image that a phone may get smaller than this, or not at all. Only a browser can tell.
     #[serde(default)]
     pub unsure: bool,
+}
+
+/// A file that the page names and the server says isn't there. The name comes from the site.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MissingFile {
+    pub name: String,
+    pub kind: FileKind,
+}
+
+/// A script or style that browsers wait for before they show anything.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SlowFile {
+    /// Short, cleaned name. It comes from the site, so treat it as untrusted.
+    pub name: String,
+    pub kind: FileKind,
+    /// The server it comes from, when that isn't the site's own.
+    pub from: Option<String>,
+    /// The middle of three downloads, from asking to the last part.
+    pub ms: f64,
+    /// False when it still hadn't arrived by then.
+    pub arrived: bool,
 }
 
 /// A plugin or theme. The name comes from the site, so treat it as untrusted.

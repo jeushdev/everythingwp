@@ -103,7 +103,7 @@ pub fn short_tally(a: &Audit) -> String {
 pub fn tally_sentence(a: &Audit) -> String {
     let t = a.tally;
     let is = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    // Security, design and people's own checks aren't among the 24, so say when they found more.
+    // Security, design and people's own checks aren't among the 25, so say when they found more.
     let more = a
         .results
         .iter()

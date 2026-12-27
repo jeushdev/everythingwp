@@ -7,6 +7,9 @@ pub const SERVER_LIMIT: f64 = 600.0;
 /// Until the whole page has arrived. Our own limit: Google wants something on screen by then.
 pub const ARRIVAL_LIMIT: f64 = 1800.0;
 
+/// Until something is on screen (Google's First Contentful Paint).
+pub const PAINT_LIMIT: f64 = 1800.0;
+
 pub fn slow(whole: f64, server: f64) -> bool {
     whole > WAIT_LIMIT || server > SERVER_LIMIT
 }

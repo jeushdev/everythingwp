@@ -17,7 +17,7 @@ use crate::text::{seconds, seconds_long};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use steady::varies;
-pub use steady::{ARRIVAL_LIMIT, SERVER_LIMIT, WAIT_LIMIT, arrives_slowly, is_slow, near_a_limit};
+pub use steady::{ARRIVAL_LIMIT, PAINT_LIMIT, SERVER_LIMIT, WAIT_LIMIT, arrives_slowly, is_slow, near_a_limit};
 use url::Url;
 
 pub const MOST_FIXES: usize = 5;
@@ -34,6 +34,8 @@ pub enum Kind {
     Redirects,
     /// The first part comes quickly, but the rest of the page trickles in.
     SlowToArrive,
+    /// The page comes quickly, but one script or style file keeps it blank.
+    HeldUp,
     /// Fast for most visitors, slow whenever WordPress builds the page.
     SlowUncached,
     /// A cart or account page, which can't be cached, is slow.
@@ -194,7 +196,7 @@ fn builder(facts: &Facts) -> &'static str {
 fn rank(k: Kind) -> u8 {
     match k {
         Kind::NoPageCache | Kind::HostingOverloaded | Kind::FarAway | Kind::Redirects => 8,
-        Kind::SlowPrivatePage | Kind::SlowToArrive => 7,
+        Kind::SlowPrivatePage | Kind::SlowToArrive | Kind::HeldUp => 7,
         Kind::Unclear => 6,
         Kind::SlowUncached => 5,
         Kind::HeavyPage => 4,
@@ -239,6 +241,7 @@ fn weigh(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     look.too_uneven()
         .or_else(|| look.slow_visit())
         .or_else(|| look.slow_to_arrive())
+        .or_else(|| look.held_up())
         .or_else(|| look.slow_without_cache())
         .unwrap_or_else(|| look.page_itself())
 }

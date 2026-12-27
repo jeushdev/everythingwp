@@ -3,7 +3,7 @@
 use crate::cause::{self, SERVER_LIMIT, WAIT_LIMIT};
 use crate::collect::images;
 use crate::facts::*;
-use crate::text::{bytes, count, duration, seconds, version_parts};
+use crate::text::{bytes, count, duration, list, seconds, seconds_long, version_parts};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
@@ -132,8 +132,8 @@ macro_rules! about {
     };
 }
 
-/// The 24 checks, in the order reports show them.
-const CHECKS: [About; 24] = [
+/// The 25 checks, in the order reports show them.
+const CHECKS: [About; 25] = [
     about!(
         "server-response",
         Page,
@@ -182,9 +182,12 @@ const CHECKS: [About; 24] = [
         "blocking-files",
         Page,
         "Scripts and styles",
-        Some("No scripts in the head without defer or async (Google), and at most 5 style files (our own limit)"),
+        Some(
+            "No scripts in the head without defer or async, and something on screen within 1.8 s (Google). At most 5 style files (our own limit)"
+        ),
         &[]
     ),
+    about!("missing-files", Page, "Missing files", Some("None (our own limit)"), &[]),
     about!(
         "redirects",
         Page,
@@ -323,6 +326,7 @@ fn page_checks(page: &PageFacts, facts: &Facts, i: usize, all: &mut Vec<CheckRes
     add("page-size", page_size(f));
     add("images", image_files(f));
     add("blocking-files", blocking(f, wordpress));
+    add("missing-files", missing_files(f));
     add("redirects", redirects(f));
     add("google-score", google(f));
 }
@@ -632,12 +636,19 @@ pub fn unblock_how(wordpress: bool) -> &'static str {
 fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
     let scripts = f.get(&BLOCKING_SCRIPTS)? as usize;
     let styles = f.get(&BLOCKING_STYLES)? as usize;
-    let value = format!(
+    let mut value = format!(
         "{} and {} load before the page shows",
         count(scripts, "script", "scripts"),
         count(styles, "style file", "style files")
     );
-    let out = if scripts > 0 || styles > 5 {
+    let all = f.get(&FILES)?.iter().filter(|x| x.kind == FileKind::Script).count();
+    if all > MANY_SCRIPTS {
+        value.push_str(&format!(". The page names {all} script files in all"));
+    }
+    let out = if let Some(slow) = held_up(f) {
+        value.push_str(&format!(". {}", capital(&slow.took())));
+        Out::new(Status::Problem, value).fix(slow_file_fix(&slow, Group::WorthFixing))
+    } else if scripts > 0 || styles > 5 {
         Out::new(Status::Problem, value).fix(fix(
             Group::WorthFixing,
             "Stop scripts and styles from holding the page up",
@@ -648,10 +659,76 @@ fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
             unblock_how(wordpress),
             "One to three hours",
         ))
+    } else if all > MANY_SCRIPTS {
+        Out::new(Status::Info, value)
     } else {
         Out::new(Status::Good, value)
     };
     Some(out.from(f, &BLOCKING_SCRIPTS))
+}
+
+/// More script files than this are worth a mention. The number alone doesn't make a page slow.
+const MANY_SCRIPTS: usize = 40;
+
+impl SlowFile {
+    pub fn label(&self) -> String {
+        let kind = if self.kind == FileKind::Style { "style file" } else { "script" };
+        let from = self.from.as_ref().map(|h| format!(" from {h}")).unwrap_or_default();
+        format!("the {kind} {}{from}", self.name)
+    }
+    pub fn took(&self) -> String {
+        let took = if self.arrived { "takes" } else { "hadn't arrived after" };
+        format!("{} {took} {}", self.label(), seconds_long(self.ms))
+    }
+}
+
+/// The one file that keeps the page blank for longer than Google's limit for the first thing on
+/// screen. The page's own wait comes first, because only the page tells browsers about the file.
+pub fn held_up(f: &FactSet) -> Option<SlowFile> {
+    let wait = f.get(&TIMING)?.middle(Sample::page_ms);
+    f.get(&SLOW_BLOCKING_FILE).filter(|s| wait + s.ms > cause::PAINT_LIMIT)
+}
+
+pub fn slow_file_fix(slow: &SlowFile, group: Group) -> Fix {
+    let how = if slow.from.is_some() {
+        "It comes from another company's server. Remove what needs it, load it after the page has appeared, or keep a copy on your own site. Check the page afterwards."
+    } else {
+        "Open the file's address in a browser. If it's slow there too, something builds it on every visit, so look for a setting that saves it as a normal file, or ask the host. If the page works without it, load it later or remove it."
+    };
+    fix(
+        group,
+        "Speed up the file that keeps the page blank",
+        format!("Browsers show nothing until {} has arrived. {}.", slow.label(), capital(&slow.took())),
+        how,
+        "One to two hours",
+    )
+}
+
+fn missing_files(f: &FactSet) -> Option<Out> {
+    let files = f.get(&MISSING_FILES)?;
+    let out = if files.is_empty() {
+        Out::new(Status::Good, "None")
+    } else {
+        let n = files.len();
+        let mut names: Vec<String> = files.iter().take(5).map(|x| x.name.clone()).collect();
+        if n > names.len() {
+            names.push(format!("{} more", n - names.len()));
+        }
+        let names = list(&names);
+        let title =
+            if n == 1 { "Repair one missing file".into() } else { format!("Repair {} missing files", number_word(n)) };
+        Out::new(Status::Problem, format!("{}: {names}", count(n, "file", "files"))).fix(fix(
+            Group::WorthFixing,
+            &title,
+            format!(
+                "The page asks for {names}, but the server says {}. Something may look or work wrong, and each one costs a request for nothing.",
+                if n == 1 { "it isn't there" } else { "they aren't there" }
+            ),
+            "Search the page's source for each name to see which theme, plugin or block asks for it. Put the file back, or remove what asks for it.",
+            "Under an hour",
+        ))
+    };
+    Some(out.from(f, &MISSING_FILES))
 }
 
 /// The part of a slow wait from which a redirect is worth removing.
@@ -1169,7 +1246,7 @@ fn errors(f: &FactSet) -> Option<Out> {
     Some(out.from(f, &PHP_ERRORS))
 }
 
-/// The few security results Site Health already gives. They are extra to the 24 checks.
+/// The few security results Site Health already gives. They are extra to the 25 checks.
 fn security(f: &FactSet) -> Vec<CheckResult> {
     let results = f.get(&SECURITY).unwrap_or_default();
     let known: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
@@ -1230,7 +1307,7 @@ fn security(f: &FactSet) -> Vec<CheckResult> {
     out
 }
 
-/// How many of the 24 checks ran, and how they came out. With several pages, a check
+/// How many of the 25 checks ran, and how they came out. With several pages, a check
 /// counts once, by its worst result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
@@ -1286,7 +1363,7 @@ mod tests {
         let r = run(&facts, date(2026, 12, 25));
         assert_eq!(r.len(), TOTAL);
         assert!(r.iter().all(|r| r.status == Status::NotChecked && r.fix.is_none()));
-        assert_eq!(tally(&r), Tally { total: 24, ..Default::default() });
+        assert_eq!(tally(&r), Tally { total: 25, ..Default::default() });
     }
 
     #[test]

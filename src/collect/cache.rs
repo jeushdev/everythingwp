@@ -148,6 +148,14 @@ pub fn blocked(r: &Response, title: &str) -> Option<String> {
     if r.header("sg-captcha").is_some() || start.contains("sgcaptcha") {
         return Some("The host's bot check answered instead of the site.".into());
     }
+    let small = r.body.len() < 20_000;
+    // Imunify360 sends one of these with a normal status, and the page then loads itself again.
+    if small && (start.contains("wsidchk") || start.contains("wait while your request is being verified")) {
+        return Some("The host's bot check answered instead of the site.".into());
+    }
+    if start.contains("/.well-known/ddos-guard/js-challenge/") {
+        return Some("DDoS-Guard's bot check answered instead of the site.".into());
+    }
     if start.contains("_incapsula_resource") && r.body.len() < 5000 {
         return Some("Imperva's bot check answered instead of the site.".into());
     }
@@ -217,6 +225,8 @@ mod tests {
     #[test]
     fn bot_checks_are_seen_even_with_a_normal_status() {
         assert!(blocked(&response(&[], ""), "Just a moment...").is_some());
+        let imunify = "<h1>Please wait while your request is being verified...</h1><form id=\"wsidchk-form\">";
+        assert!(blocked(&response(&[], imunify), "One moment, please...").is_some());
         assert!(blocked(&response(&[], "<p>Our bakery</p>"), "Bakery").is_none());
     }
 }

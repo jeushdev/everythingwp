@@ -2,6 +2,7 @@
 // phone that the report names, and anything the audit states differently fails the test.
 //
 //   node practice/browser.mjs                       awkward pages from a small server here
+//   node practice/browser.mjs --only slow           only the awkward pages with this in their name
 //   node practice/browser.mjs https://example.com/  a real page you're allowed to test
 //
 // Needs Playwright with Chromium. EWP_PROGRAM picks another copy of the program.
@@ -60,6 +61,17 @@ const PAGES = {
   'slow answer': { wait: 700, body: '<img src="/a.jpg">' },
   'arrives in pieces': { pieces: 3000, body: '<p>Text</p>'.repeat(200) },
   'a cookie before the page': { cookie: true, body: '<img src="/a.jpg">' },
+  'a slow style': { head: '<link rel="stylesheet" href="/slow-3000.css">', body: '<p>Text</p>' },
+  'a slow script in the head': { head: '<script src="/slow-3000.js"></script>', body: '<p>Text</p>' },
+  'a slow script and a slower style': { head: '<script src="/slow-2000.js"></script><link rel="stylesheet" href="/slow-3000.css">', body: '<p>Text</p>' },
+  'a slow style that is missing': { head: '<link rel="stylesheet" href="/missing-slow-2500.css">', body: '<p>Text</p>' },
+  'slow files that hold nothing up': { head: '<script defer src="/slow-2500.js"></script><script async src="/slow-2600.js"></script><link rel="stylesheet" href="/slow-2700.css" media="print">', body: '<p>Text</p><script src="/slow-2800.js"></script>' },
+  'missing files': { head: '<link rel="stylesheet" href="/missing.css"><script defer src="/missing.js"></script>', body: '<p>Text</p><img src="/missing.png"><img src="/a.jpg">' },
+  'a great many scripts': { body: Array.from({ length: 60 }, (_, i) => `<script defer src="/part-${i}.js"></script>`).join('') },
+  // Bot checks that hosts send with a normal status. A browser gets past them by itself.
+  'a bot check with a form': { check: '<title>One moment, please...</title></head><body><h1>Please wait while your request is being verified...</h1><form id="wsidchk-form" style="display:none" action="" method="get"><input type="hidden" id="wsidchk" name="wsidchk"/></form><script>document.addEventListener("DOMContentLoaded",()=>{document.getElementById("wsidchk").value=3;document.getElementById("wsidchk-form").submit()})</script>', body: '<p>Text</p>' },
+  'a bot check with a cookie': { check: '</head><body><script>document.cookie="__test=1; path=/";location.href=location.pathname+"?i=1";</script><noscript>This site requires Javascript to work</noscript>', body: '<p>Text</p>' },
+  'a bot check that reloads': { check: '<title>Checking</title></head><body><div>Hold on</div><script>document.cookie="__test=1; path=/";setTimeout(function(){window.location.reload();},200)</script>', body: '<p>Text</p>' },
   'sent on by the page': { head: '<meta http-equiv="refresh" content="0; url=/plain-images/">', body: 'Moving' },
 };
 const slug = (name) => name.replaceAll(' ', '-');
@@ -107,7 +119,7 @@ function answer(request, reply) {
   const name = Object.keys(PAGES).find((n) => path === `/${slug(n)}/` || path.startsWith(`/${slug(n)}/hop`));
   if (!name) {
     const [status, headers, body] = path === '/favicon.ico' ? [204, {}, ''] : file(path, request.headers);
-    return void reply.writeHead(status, headers).end(body);
+    return void setTimeout(() => reply.writeHead(status, headers).end(body), Number(/slow-(\d+)/.exec(path)?.[1] ?? 0));
   }
   let page = PAGES[name];
   if (page === 'phones') page = /Mobile/.test(request.headers['user-agent']) ? '<img src="/phone.jpg">' : '<img src="/wide.jpg">';
@@ -116,6 +128,9 @@ function answer(request, reply) {
   if (hop) return void reply.writeHead(302, { location: hop > 1 ? `/${slug(name)}/hop${hop - 1}` : `/${slug(name)}/` }).end();
   if (page.cookie && !/seen=1/.test(request.headers.cookie || '')) {
     return void reply.writeHead(302, { location: request.url, 'set-cookie': 'seen=1; Path=/' }).end();
+  }
+  if (page.check && !/__test=1/.test(request.headers.cookie || '') && !/wsidchk=/.test(request.url)) {
+    return void reply.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><head>${page.check}</body></html>`);
   }
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width">${page.head || ''}<title>${name}</title></head><body>${page.body}</body></html>`;
   if (page.pieces) {
@@ -141,6 +156,7 @@ async function chrome(browser, url) {
   const files = new Map();
   let html = '';
   let redirects = 0;
+  let pages = 0;
   const seen = new Map();
   let again = new Map();
   let second = false;
@@ -154,6 +170,7 @@ async function chrome(browser, url) {
   cdp.on('Network.responseReceived', (e) => {
     const s = seen.get(e.requestId);
     if (!s) return;
+    if (!second && e.type === 'Document' && e.response.status === 200) pages += 1;
     const h = Object.fromEntries(Object.entries(e.response.headers).map(([k, v]) => [k.toLowerCase(), v]));
     Object.assign(s, { status: e.response.status, kept: e.response.fromDiskCache || e.response.fromPrefetchCache || seen.get(e.requestId).memory, headers: h });
     if (second) again.set(s.url, s);
@@ -180,6 +197,7 @@ async function chrome(browser, url) {
     return {
       url: location.href,
       wait: nav.responseStart - nav.startTime,
+      paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
       arrival: nav.responseEnd - nav.startTime,
       files: performance.getEntriesByType('resource').map((r) => ({ url: r.name, bytes: r.encodedBodySize, full: r.decodedBodySize, blocking: r.renderBlockingStatus, by: r.initiatorType })),
       holding: [...head.querySelectorAll('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]')].map((e) => new URL(e.getAttribute('src') || e.getAttribute('href'), base).href),
@@ -197,7 +215,7 @@ async function chrome(browser, url) {
   await context.close();
   const moved = [...files.values()].filter((f) => f.type === 'Document' && f.status === 200).length > 1;
   for (const f of files.values()) f.bytes ||= f.wire;
-  return { ...told, html, redirects, page: main, files, again, moved };
+  return { ...told, html, redirects, pages, page: main, files, again, moved };
 }
 
 function audit(url) {
@@ -230,9 +248,12 @@ function compare(a, c, real) {
   if (a.failed) return { wrong: [`no audit: ${a.failed.trim()}`], open };
   if (/only sends visitors on/.test(a.visit.why)) return { wrong: c.moved ? [] : ['says the page sends people on, but Chrome stays'], open };
   if (!c.page || c.page.status !== 200) return { wrong: ["Chrome didn't open the page, so nothing was compared"], open };
+  if (a.visit.result === 'blocked' && !real) return { wrong: c.pages > 1 ? [] : ['calls a page blocked that Chrome opens at once'], open, visit: 'blocked, and Chrome needs a second page too' };
+  if (!real && c.pages > 1) return { wrong: ['takes the first answer for the page, but Chrome is sent on'], open };
   if (a.visit.result !== 'loaded') return { wrong, open, visit: `${a.visit.result}: ${a.visit.why ?? JSON.stringify(a.visit)}` };
   const listed = a.fact('page.files').slice(1);
   const got = [...c.files.values()].filter((f) => f.status === 200 && f.url !== c.url);
+  const missing = [...c.files.values()].filter((f) => f.status === 404 || f.status === 410);
   const find = (x) => got.filter((g) => nameOf(g.url) === x.name || (x.name.endsWith('…') && nameOf(g.url).startsWith(x.name.slice(0, -1))) || (x.url && x.url === g.url));
   // A file that the audit is sure of must be one Chrome downloads, at the same size.
   for (const x of listed) {
@@ -256,9 +277,21 @@ function compare(a, c, real) {
   for (const [type, fact] of [['Script', 'page.blocking_scripts'], ['Stylesheet', 'page.blocking_styles']]) {
     // Chrome also puts this label on files that are only fetched early, which hold nothing up
     // unless a tag in the head uses them too.
-    const n = got.filter((g) => g.type === type && g.blocking && g.by !== 'css' && (!g.early || c.holding.includes(g.url))).length;
+    // A file that isn't there holds the page up too, until the server has said so.
+    const n = [...got, ...missing].filter((g) => g.type === type && g.blocking && g.by !== 'css' && (!g.early || c.holding.includes(g.url))).length;
     if (a.fact(fact) !== n) wrong.push(`${fact} is ${a.fact(fact)}, but ${n} in Chrome`);
   }
+  // When something first shows. Only a file that holds the page up may be blamed for a late start.
+  const held = a.fact('page.slow_blocking_file');
+  const blamed = a.all.diagnosis.kind === 'held_up';
+  const first = held && a.fact('page.wait_ms') + held.ms;
+  if (blamed && !(c.paint > (real ? 1200 : 1800))) wrong.push(`blames ${held.name}, but Chrome shows something after ${Math.round(c.paint)} ms`);
+  if (!real && blamed && !near(first, c.paint, 0.25, 300)) wrong.push(`something shows after ${Math.round(first)} ms, but ${Math.round(c.paint)} in Chrome`);
+  if (!real && !blamed && c.wait <= 800 && c.paint > 1800) wrong.push(`Chrome shows nothing for ${Math.round(c.paint)} ms, and the cause is ${a.all.diagnosis.kind}`);
+  // Files that aren't there.
+  const lost = a.fact('page.missing_files').map((f) => f.name);
+  for (const name of lost) if (!missing.some((g) => nameOf(g.url) === name)) (real ? open : wrong).push(`calls ${name} missing, but Chrome doesn't`);
+  for (const g of missing.filter((g) => g.direct && c.html.includes(nameOf(g.url)))) if (!lost.includes(nameOf(g.url))) wrong.push(`doesn't say that ${nameOf(g.url)} is missing`);
   // Compression, and how long files are kept.
   for (const x of listed) {
     for (const g of find(x).slice(0, 1)) {
@@ -276,17 +309,18 @@ function compare(a, c, real) {
   if (!real && !near(arrival, c.arrival, 0.25, 120)) wrong.push(`the page has arrived after ${Math.round(arrival)} ms, but ${Math.round(c.arrival)} in Chrome`);
   if ((a.all.diagnosis.kind === 'slow_to_arrive') !== (c.wait <= 800 && c.arrival > 1800) && !real) wrong.push(`the cause is ${a.all.diagnosis.kind}`);
   const total = got.filter((g) => kinds[g.type]).reduce((n, g) => n + (g.bytes || 0), c.page?.wire || 0);
-  return { wrong, open, sizes: `${Math.round(a.fact('page.bytes') / 1024)} KB, Chrome ${Math.round(total / 1024)} KB with everything that loads later; wait ${a.fact('page.wait_ms')} ms, Chrome ${Math.round(c.wait)} ms; all of it after ${Math.round(arrival)} ms, Chrome ${Math.round(c.arrival)} ms` };
+  return { wrong, open, sizes: `${Math.round(a.fact('page.bytes') / 1024)} KB, Chrome ${Math.round(total / 1024)} KB with everything that loads later; wait ${a.fact('page.wait_ms')} ms, Chrome ${Math.round(c.wait)} ms; on screen in Chrome after ${Math.round(c.paint)} ms; all of it after ${Math.round(arrival)} ms, Chrome ${Math.round(c.arrival)} ms` };
 }
 
-const addresses = process.argv.slice(2);
+const only = process.argv[2] === '--only' ? process.argv[3] : '';
+const addresses = only ? [] : process.argv.slice(2);
 const proxy = addresses.length && process.env.EVERYTHINGWP_PROXY ? { server: process.env.EVERYTHINGWP_PROXY } : undefined;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, proxy });
 const server = createServer(answer).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const home = `http://127.0.0.1:${server.address().port}`;
 let bad = 0;
-const jobs = addresses.length ? addresses.map((u) => [u, u, true]) : Object.entries(PAGES).map(([n, p]) => [n, `${home}/${slug(n)}/${p.redirects ? `hop${p.redirects}` : ''}`, false]);
+const jobs = addresses.length ? addresses.map((u) => [u, u, true]) : Object.entries(PAGES).filter(([n]) => n.includes(only)).map(([n, p]) => [n, `${home}/${slug(n)}/${p.redirects ? `hop${p.redirects}` : ''}`, false]);
 for (const [name, url, real] of jobs) {
   const a = await audit(url);
   const c = await chrome(browser, url);
