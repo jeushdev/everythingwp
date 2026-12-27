@@ -470,7 +470,7 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let total = std::sync::atomic::AtomicU64::new(0);
     let total = &total;
 
-    let results: Vec<(usize, Option<Response>, f64)> = futures_util::stream::iter(parts.files.iter().enumerate())
+    let mut results: Vec<(usize, Option<Response>, f64)> = futures_util::stream::iter(parts.files.iter().enumerate())
         .map(|(i, file)| async move {
             if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
                 return (i, None, 0.0);
@@ -497,6 +497,8 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
         .buffer_unordered(4)
         .collect()
         .await;
+    // Files finish in any order. The page's own order gives the same report every time.
+    results.sort_by_key(|r| r.0);
 
     let mut files = vec![describe(&first.response, FileKind::Page, true, text::file_name(page_url.path()))];
     files[0].name = "The page itself".into();

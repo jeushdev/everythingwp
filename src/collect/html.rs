@@ -223,7 +223,22 @@ fn unseen(e: ElementRef) -> bool {
     matches!(v.name(), "head" | "script" | "style" | "noscript" | "template" | "iframe")
         || v.attr("hidden").is_some()
         || ["display:none", "visibility:hidden"].iter().any(|s| style.contains(s))
-        || v.classes().any(|c| ["screen-reader-text", "sr-only", "visually-hidden"].contains(&c))
+        || v.classes().any(|c| ["screen-reader-text", "sr-only", "visually-hidden", "skip-link"].contains(&c))
+        || off_screen(&style)
+}
+
+/// Whether an inline style, without spaces and in small letters, moves the element far past the
+/// screen's left or top edge. "Skip to content" links wait there until someone tabs to them.
+fn off_screen(style: &str) -> bool {
+    let rules = || style.split(';').filter_map(|r| r.split_once(':'));
+    let far = |v: &str| {
+        let v = v.trim_end_matches("!important");
+        ["px", "em"]
+            .iter()
+            .any(|unit| v.strip_suffix(unit).and_then(|n| n.parse::<f64>().ok()).is_some_and(|n| n <= -999.0))
+    };
+    rules().any(|(name, v)| name == "position" && (v.starts_with("absolute") || v.starts_with("fixed")))
+        && rules().any(|(name, v)| matches!(name, "left" | "top") && far(v))
 }
 
 /// The styles that a style loads with @import. Browsers only accept these rules at the start, and
@@ -419,12 +434,21 @@ mod tests {
             "<svg style='visibility: hidden; position: absolute'><filter/></svg>",
             "<a class='skip-link screen-reader-text' href=#main>Skip to content</a>",
             "<div style='display:none'><p>Text</p><img src=/b.png></div><p hidden>Text</p>",
+            "<a class=skip-link href=#main>Skip to content</a>",
+            "<a style='position:absolute; left:-9999px' href=#main>Skip to content</a>",
+            "<div style='Top: -999em !important; position: fixed'><p>Text</p></div>",
         ];
         for before in nothing {
             assert_eq!(held(before), (1, 1), "{before}");
         }
         for before in ["<p>Text</p>", "Text", "<div><img src=/b.png></div>", "<svg></svg>", "<button></button>"] {
             assert_eq!(held(before), (0, 0), "{before}");
+        }
+        let near =
+            ["position:absolute;left:-998px", "position:absolute;left:9999px", "left:-9999px", "position:absolute"];
+        for style in near {
+            let before = format!("<p style='{style}'>Text</p>");
+            assert_eq!(held(&before), (0, 0), "{before}");
         }
     }
 

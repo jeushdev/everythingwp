@@ -223,6 +223,8 @@ fn a_bot_check_with_a_normal_status_is_not_audited_as_the_page() {
 fn missing_files_are_named() {
     let s = site(|path, c| {
         if path.starts_with("/gone") {
+            // The first file on the page answers last, and is still named first.
+            wait(if path == "/gone.js" { 300 } else { 0 });
             let _ = write!(c, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
         } else if path.starts_with("/busy") {
             let _ = write!(c, "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");

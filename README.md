@@ -278,7 +278,7 @@ the code is also compared with something outside it, and a difference fails the 
 
 | Part of the audit | Compared with |
 | --- | --- |
-| Files, images, sizes, compression, browser caching, missing files, redirects and waiting times | Real Chrome as a phone, on 59 awkward pages and a WordPress site |
+| Files, images, sizes, compression, browser caching, missing files, redirects and waiting times | Real Chrome as a phone, on 61 awkward pages and a WordPress site |
 | A file that keeps the page blank | When real Chrome first shows something |
 | Facts from Site Health, a login and the server script | What a practice WordPress says it really runs with |
 | The cause and the list of problems | Faults planted in that WordPress one at a time. Each has to be found, and nothing else |

@@ -69,6 +69,8 @@ const PAGES = {
   // Position matters: only what comes before anything to look at keeps a page blank.
   'a slow script before anything to see': '<div class="loader"></div><script src="/slow-3000.js"></script><p>Text</p>',
   'a slow style before anything to see': '<link rel="stylesheet" href="/slow-3000.css"><p>Text</p>',
+  'a slow script after a skip link moved off the screen': { body: '<a style="position:absolute; left:-9999px" href="#main">Skip to content</a><script src="/slow-3000.js"></script><p>Text</p>' },
+  'a slow script after a skip link that the style hides': { head: '<style>.skip-link{position:absolute;transform:translateY(-200%)}</style>', body: '<a class="skip-link" href="#main">Skip to content</a><script src="/slow-3000.js"></script><p>Text</p>' },
   'a slow script after hidden things': { head: '<style>.screen-reader-text{border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px}</style>', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 0" width="0" height="0" focusable="false" role="none" style="visibility: hidden; position: absolute; left: -9999px; overflow: hidden;"><defs><filter id="x"></filter></defs></svg><a class="skip-link screen-reader-text" href="#main">Skip to content</a><script src="/slow-3000.js"></script><p>Text</p>' },
   'slow files after a picture': '<img src="/a.jpg"><script src="/slow-3000.js"></script><p>Text</p>',
   'a style that loads a slow one': { head: '<link rel="stylesheet" href="/import-slow.css">', body: '<p>Text</p>' },
@@ -213,7 +215,7 @@ async function chrome(browser, url) {
     const head = source.head;
     // Files in the body that come before the first words or picture. Chrome doesn't label these.
     const early = [];
-    const walk = document.createTreeWalker(source.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) => (/^(noscript|template|style)$/i.test(n.nodeName) || n.style?.visibility === 'hidden' || n.classList?.contains('screen-reader-text') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    const walk = document.createTreeWalker(source.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) => (/^(noscript|template|style)$/i.test(n.nodeName) || n.style?.visibility === 'hidden' || parseInt(n.style?.left, 10) < -999 || n.matches?.('.screen-reader-text, .skip-link') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       if (n.nodeType === 3 ? n.data.trim() && n.parentNode.nodeName !== 'SCRIPT' : /^(img|svg|video|canvas|input|button)$/i.test(n.nodeName)) break;
       if (n.nodeType === 1 && n.matches('script[src]:not([async],[defer],[type=module]), link[rel~=stylesheet]:not([media=print])')) early.push(new URL(n.getAttribute('src') || n.getAttribute('href'), base).href);
