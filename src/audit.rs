@@ -3,7 +3,7 @@
 use crate::cause::{Diagnosis, Kind, diagnose};
 use crate::checks::{self, CheckResult, Tally, tally};
 use crate::facts::Facts;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ pub struct Audit {
     pub version: String,
     /// The site's name, such as example.com.
     pub site: String,
-    pub made: Zoned,
+    pub made: ZonedDateTime,
     /// Where the visits came from, in the person's words or by time zone.
     pub from: String,
     #[serde(default)]
@@ -38,7 +38,7 @@ impl Audit {
         extra: Vec<CheckResult>,
         warnings: Vec<String>,
     ) -> Self {
-        let made = Zoned::now();
+        let made = ZonedDateTime::now();
         let today = made.date();
         let mut results = checks::run(&facts, today);
         results.extend(extra);

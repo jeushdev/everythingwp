@@ -4,7 +4,7 @@ use super::html::{brand_top, footer, shell};
 use crate::compare::{Change, Comparison, Line, speed_sentence};
 use crate::config::Brand;
 use crate::text::{clean, seconds_long};
-use maud::{Markup, html};
+use maud::{Html, html};
 use std::fmt::Write;
 
 pub fn page(c: &Comparison, brand: &Brand, client: Option<&str>) -> String {
@@ -58,7 +58,7 @@ pub fn page(c: &Comparison, brand: &Brand, client: Option<&str>) -> String {
     shell(&format!("Before and after for {who}"), brand, &body)
 }
 
-fn table(lines: &[&Line]) -> Markup {
+fn table(lines: &[&Line]) -> Html {
     html! {
         div.scroll { table {
             thead { tr { th scope="col" { "Check" } th scope="col" { "Before" } th scope="col" { "Now" } th scope="col" { "Change" } } }

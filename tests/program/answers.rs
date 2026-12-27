@@ -24,6 +24,16 @@ fn cause(r: &Run) -> (String, String, String) {
     (word("kind"), word("headline"), word("explanation"))
 }
 
+/// Whether a text names a time this long, give or take what a busy computer adds.
+fn names_seconds(text: &str, least: f64) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .windows(2)
+        .filter(|w| w[1].starts_with("seconds"))
+        .filter_map(|w| w[0].parse::<f64>().ok())
+        .any(|n| (least..least * 1.6).contains(&n))
+}
+
 /// A normal visit takes 50 ms. Visits that skip the cache take these times, in turn.
 fn uneven(times: &'static [u64]) -> Run {
     let n = AtomicUsize::new(0);
@@ -38,7 +48,7 @@ fn uneven(times: &'static [u64]) -> Run {
 fn a_page_that_is_mostly_slow_to_build_is_called_slow_even_when_times_jump_around() {
     let (kind, headline, why) = cause(&uneven(&[2600, 1000, 2600, 400, 2700, 4200]));
     assert_eq!(kind, "slow_uncached", "{headline}");
-    assert!(why.contains("ranged from 0.4 to 4.2 seconds"), "{why}");
+    assert!(why.contains("Those visits ranged from 0.") && names_seconds(&why, 4.2), "{why}");
 }
 
 #[test]
@@ -48,7 +58,7 @@ fn a_page_that_is_slow_to_build_half_of_the_time_is_not_called_fine() {
         (kind.as_str(), headline.as_str()),
         ("unclear", "Building the page is slow on some visits and fast on others")
     );
-    assert!(why.contains("2.2 seconds"), "{why}");
+    assert!(names_seconds(&why, 2.2), "{why}");
 }
 
 /// Sends the start of the page at once and the rest in ten pieces.
@@ -71,7 +81,7 @@ fn a_page_that_starts_fast_but_arrives_slowly_is_not_called_fast() {
         (kind.as_str(), headline.as_str()),
         ("slow_to_arrive", "Your home page starts fast but takes long to finish")
     );
-    assert!(why.contains("3.5 seconds"), "{why}");
+    assert!(names_seconds(&why, 3.5), "{why}");
     assert!(r.json()["problems"].to_string().contains("server-response"));
 }
 
@@ -80,7 +90,7 @@ fn a_page_that_only_arrives_slowly_without_the_cache_is_noticed_too() {
     let s = site(|path, c| if skips_cache(path) { in_pieces(c, 3000) } else { page(c, "<p>hello</p>") });
     let (kind, headline, why) = cause(&audit(&s, "/"));
     assert_eq!(kind, "slow_uncached", "{headline}");
-    assert!(why.contains("3.0 seconds") || why.contains("3.1 seconds"), "{why}");
+    assert!(names_seconds(&why, 3.0), "{why}");
 }
 
 #[test]

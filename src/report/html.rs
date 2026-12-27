@@ -8,7 +8,7 @@ use crate::collect::images;
 use crate::config::{self, Brand};
 use crate::facts::*;
 use crate::text::{bytes, clean, count, duration, seconds, seconds_long};
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 
 const STYLE: &str = include_str!("style.css");
 /// Nothing may load from anywhere and no script may run, whatever ends up in the page.
@@ -23,7 +23,7 @@ pub enum Version {
     Technical,
 }
 
-pub fn shell(title: &str, brand: &Brand, body: &Markup) -> String {
+pub fn shell(title: &str, brand: &Brand, body: &Html) -> String {
     let hi = brand.color.as_deref().and_then(|c| config::color(c).ok()).unwrap_or([0xff, 0xe6, 0x00]);
     let colors = format!(":root{{--hi:{};--on:{}}}", config::hex(hi), config::hex(config::text_on(hi)));
     html! {
@@ -35,7 +35,7 @@ pub fn shell(title: &str, brand: &Brand, body: &Markup) -> String {
                 meta name="viewport" content="width=device-width,initial-scale=1";
                 meta name="robots" content="noindex";
                 title { (title) }
-                style { (PreEscaped(colors)) (PreEscaped(STYLE)) }
+                style { (Html::from_already_escaped(colors)) (Html::from_already_escaped(STYLE.into())) }
             }
             body { (body) }
         }
@@ -43,7 +43,7 @@ pub fn shell(title: &str, brand: &Brand, body: &Markup) -> String {
     .into_string()
 }
 
-pub fn brand_top(brand: &Brand, right: &Markup) -> Markup {
+pub fn brand_top(brand: &Brand, right: &Html) -> Html {
     let name = brand.name.as_deref().map(|n| clean(n, 80));
     html! {
         div.top {
@@ -58,7 +58,7 @@ pub fn brand_top(brand: &Brand, right: &Markup) -> Markup {
     }
 }
 
-pub fn footer(brand: &Brand) -> Markup {
+pub fn footer(brand: &Brand) -> Html {
     let by: Vec<String> = [&brand.name, &brand.contact].into_iter().flatten().map(|s| clean(s, 120)).collect();
     html! {
         footer.band { p.note {
@@ -122,7 +122,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
     shell(&format!("Website speed report for {who}"), brand, &body)
 }
 
-fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
+fn timing(a: &Audit, i: usize, page: &PageFacts) -> Html {
     let many = a.facts.pages.len() > 1;
     let Some(t) = page.facts.get(&TIMING) else {
         return html! { @if many {
@@ -167,7 +167,7 @@ fn timing(a: &Audit, i: usize, page: &PageFacts) -> Markup {
     }
 }
 
-fn results(a: &Audit, version: Version) -> Markup {
+fn results(a: &Audit, version: Version) -> Html {
     let pages = a.facts.pages.len();
     let ran = |r: &&CheckResult| r.status != Status::NotChecked;
     let mut groups: Vec<(Option<String>, Vec<&CheckResult>)> = vec![];
@@ -214,7 +214,7 @@ fn results(a: &Audit, version: Version) -> Markup {
 }
 
 /// How the site compares with others. Only used when Google measured the numbers.
-fn compared(a: &Audit) -> Markup {
+fn compared(a: &Audit) -> Html {
     let Some(page) = a.facts.pages.first() else { return html! {} };
     let weight = page.facts.get(&GOOGLE).filter(|g| g.mobile).and_then(|g| g.total_bytes);
     let visitors = page.facts.get(&VISITORS);
@@ -228,7 +228,7 @@ fn compared(a: &Audit) -> Markup {
     }
 }
 
-fn visitor_data(v: &VisitorData) -> Markup {
+fn visitor_data(v: &VisitorData) -> Html {
     let row = |name: &str, value: Option<String>, good: bool, limit: &str| {
         html! { @if let Some(x) = value { tr { td { (name) } td { (x) } td { (limit) } td.bad[!good] { (if good { "Good" } else { "Needs attention" }) } } } }
     };
@@ -246,7 +246,7 @@ fn visitor_data(v: &VisitorData) -> Markup {
     }
 }
 
-fn technical(a: &Audit) -> Markup {
+fn technical(a: &Audit) -> Html {
     let plugins = a.facts.site.get(&PLUGINS).unwrap_or_default();
     html! {
         section.band {
@@ -296,7 +296,7 @@ fn technical(a: &Audit) -> Markup {
     }
 }
 
-fn google(g: &GoogleTest) -> Markup {
+fn google(g: &GoogleTest) -> Html {
     let device = if g.mobile { "mobile" } else { "desktop" };
     let line = |name: &str, v: Option<String>| html! { @if let Some(v) = v { li { (name) ": " (v) } } };
     html! {
@@ -321,7 +321,7 @@ fn keep(s: Option<u64>) -> String {
     }
 }
 
-fn missing(a: &Audit) -> Markup {
+fn missing(a: &Audit) -> Html {
     let groups = not_checked(a);
     let many = a.facts.pages.len() > 1;
     html! {

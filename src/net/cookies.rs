@@ -120,7 +120,7 @@ fn is_past(date: &str) -> bool {
     let day = date.split_once(", ").map_or(date.as_str(), |(_, d)| d);
     strtime::parse("%d %b %Y %H:%M:%S GMT", day)
         .and_then(|t| t.to_datetime())
-        .and_then(|d| d.to_zoned(jiff::tz::TimeZone::UTC))
+        .and_then(|d| d.to_zoned_datetime(jiff::tz::TimeZone::UTC))
         .is_ok_and(|z| z.timestamp() < Timestamp::now())
 }
 
