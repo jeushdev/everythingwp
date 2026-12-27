@@ -87,6 +87,22 @@ pub struct Response {
 }
 
 impl Response {
+    #[cfg(test)]
+    pub fn empty(url: &str) -> Self {
+        Response {
+            url: url.parse().expect("a fixed address"),
+            status: 200,
+            headers: HeaderMap::new(),
+            body: vec![],
+            sent_bytes: 0,
+            connect_ms: 0.0,
+            trip_ms: 0.0,
+            server_ms: 0.0,
+            body_ms: 0.0,
+            cut: false,
+        }
+    }
+
     /// A header as text. Repeated headers are joined with commas.
     pub fn header(&self, name: &str) -> Option<String> {
         let all: Vec<String> =
@@ -165,6 +181,21 @@ impl Client {
 
     /// Follows redirects, checking every address on the way. Only for requests without secrets.
     pub async fn follow(&self, url: Url, headers: &[(&str, String)], limits: Limits) -> Result<Followed, NetError> {
+        self.travel("GET", url, headers, limits).await
+    }
+
+    /// The same, for only the headers. The server doesn't send the file itself.
+    pub async fn look(&self, url: Url, headers: &[(&str, String)], limits: Limits) -> Result<Followed, NetError> {
+        self.travel("HEAD", url, headers, limits).await
+    }
+
+    async fn travel(
+        &self,
+        method: &str,
+        url: Url,
+        headers: &[(&str, String)],
+        limits: Limits,
+    ) -> Result<Followed, NetError> {
         let deadline = Instant::now() + limits.time;
         let mut url = url;
         let mut seen = vec![url.clone()];
@@ -179,7 +210,7 @@ impl Client {
             let mut headers = headers.to_vec();
             headers.extend(cookies.header(&url).map(|c| ("cookie", c)));
             let mut response = self
-                .send(Request { headers, limits: Limits { time: left, ..limits }, ..Request::get(url.clone()) })
+                .send(Request { method, headers, limits: Limits { time: left, ..limits }, ..Request::get(url.clone()) })
                 .await
                 .map_err(|e| match e {
                     // A site must not be able to talk people into opening their own network.

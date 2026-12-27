@@ -104,7 +104,7 @@ Fix these first
   1. Turn on page caching (likely cause, about an hour)
   2. Find out why building a page is slow (not clear yet, two to three hours)
 
-8 of 24 checks ran. 2 need attention, 5 are fine and 1 is for information.
+9 of 25 checks ran. 2 need attention, 6 are fine and 1 is for information.
 
 Report:    everythingwp-audits/example.com/2026-12-26-010425/report.html
 ```
@@ -132,7 +132,7 @@ a PDF, print the report from your browser.
 
 ## What it checks
 
-There are 24 checks. The last column shows what you need for each one. Any one of the things
+There are 25 checks. The last column shows what you need for each one. Any one of the things
 listed is enough.
 
 **The page**
@@ -143,9 +143,10 @@ listed is enough.
 | Page cache | Visitors get a stored copy | Address |
 | Compression | Text files are sent compressed | Address |
 | Browser caching | A year or longer for files that never change | Address |
-| Size of files named in the page | On a phone, flagged above 5,000 KiB. Never called fine, because styles and scripts load more | Address |
+| Size of files named in the page | On a phone, flagged above 5,000 KiB. Names videos that start by themselves. Never called fine, because styles and scripts load more | Address |
 | Images | No image over 300 KB\* on a phone, and a hint if the first big one is set to load late | Address |
-| Scripts and styles | No scripts that hold up the page, and at most 5 style files\* | Address |
+| Scripts and styles | No scripts that hold up the page, at most 5 style files\*, and none so slow that nothing shows within 1.8 s | Address |
+| Missing files | The page names no files that are gone\* | Address |
 | Redirects | Fewer than two, and none that makes the wait too long\* | Address |
 | Google speed score | 90 or more | Google key |
 
@@ -173,7 +174,7 @@ listed is enough.
 
 | Check | What counts as good | What you need |
 | --- | --- | --- |
-| PHP version | Still supported, and ideally 8.4 or newer | Dashboard or login |
+| PHP version | Still supported, and ideally 8.4 or newer | Dashboard or login. Some sites also show it to every visitor |
 | PHP code cache | On | Dashboard |
 | Server load and free memory | Load below 1 per core, 10% memory free\* | Server |
 | Disk space | 100 MB or more free | Dashboard or server |
@@ -190,7 +191,7 @@ Start with the address. Add whatever else you already have, and combine them if 
 
 | You have | Checks it can run | How to add it |
 | --- | --- | --- |
-| Only the address | 8 | Nothing to add |
+| Only the address | 9, or 10 when the site shows its PHP version | Nothing to add |
 | The WordPress dashboard | 12 more | `--status` and `--info` |
 | A WordPress login | 5 more | `everythingwp login` |
 | SSH or a hosting terminal | 8 more | `--ssh` or `--server` |
@@ -403,8 +404,9 @@ how to report a problem privately.
 
 ## Questions
 
-**Will it slow down the site?** An audit opens each page up to 18 times, one at a time with short
-pauses, and downloads the files it names, up to 200 of them.
+**Will it slow down the site?** An audit opens each page up to 19 times, one at a time with short
+pauses, and downloads the files it names, up to 200 of them. It asks for a few of those again when
+they were slow or came from an old copy.
 
 **It says the site turned the test away.** A firewall such as Cloudflare or Wordfence blocked
 it. That says nothing about the site's speed. Ask whoever runs the firewall to let you through,

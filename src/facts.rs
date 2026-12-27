@@ -57,6 +57,7 @@ keys! {
     FINAL_URL: String = "page.final_url", "Address after redirects";
     TIMING: Timing = "page.timing", "Normal visits";
     TIMING_UNCACHED: Timing = "page.timing_uncached", "Visits that skip the cache";
+    FIRST_VISIT: Sample = "page.first_visit", "The very first visit, before any that are counted";
     FIRST_BUILD: Sample = "page.first_build", "The first visit that skipped the cache";
     WAIT_MS: f64 = "page.wait_ms", "Whole wait for the first response, in milliseconds";
     SERVER_MS: f64 = "page.server_ms", "The server's own answer, in milliseconds";
@@ -251,6 +252,7 @@ pub enum FileKind {
     Script,
     Image,
     Font,
+    Video,
     Other,
 }
 
@@ -264,6 +266,9 @@ pub struct PageFile {
     pub own: bool,
     /// How long browsers may keep it, in seconds. None when the site doesn't say.
     pub keep_seconds: Option<u64>,
+    /// The same for a fresh copy, when a cache in front of the site sent an older one.
+    #[serde(default)]
+    pub fresh_keep_seconds: Option<u64>,
     /// Bytes that compression would save, for text files sent without it.
     pub could_save: Option<u64>,
     /// An image that a phone may get smaller than this, or not at all. Only a browser can tell.

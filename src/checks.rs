@@ -382,7 +382,10 @@ fn page_cache(f: &FactSet, site: &FactSet) -> Option<Out> {
             None => "None found".into(),
         };
         if !slow {
-            value.push_str(". The page is fast without it");
+            value.push_str(match cause::slow_first_visit(f) {
+                Some(_) => ". Our first visit was slow, and later ones were fast without it",
+                None => ". The page is fast without it",
+            });
         }
         Out::new(if slow { Status::Problem } else { Status::Info }, value)
     };
@@ -421,19 +424,25 @@ fn compression(f: &FactSet, wordpress: bool) -> Option<Out> {
 
 pub const KEEP_LONGER: &str = "Let browsers keep files for longer";
 
+const TIMELESS: [FileKind; 4] = [FileKind::Style, FileKind::Script, FileKind::Image, FileKind::Font];
+
+pub fn kept_briefly(x: &PageFile) -> bool {
+    TIMELESS.contains(&x.kind) && x.keep_seconds.unwrap_or(0) < 30 * DAY
+}
+
+/// The site itself says a long time, but a cache in front of it sent an older copy.
+fn old_copy(x: &PageFile) -> bool {
+    kept_briefly(x) && x.fresh_keep_seconds.is_some_and(|s| s >= 30 * DAY)
+}
+
 /// The site's own files that browsers aren't told to keep, and those kept for under 30 days.
 pub fn poorly_kept(files: &[PageFile]) -> (Vec<&PageFile>, Vec<&PageFile>) {
-    files
-        .iter()
-        .filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other))
-        .filter(|x| x.keep_seconds.unwrap_or(0) < 30 * DAY)
-        .partition(|x| x.keep_seconds.unwrap_or(0) == 0)
+    files.iter().filter(|x| x.own && kept_briefly(x) && !old_copy(x)).partition(|x| x.keep_seconds.unwrap_or(0) == 0)
 }
 
 fn browser_cache(f: &FactSet, wordpress: bool) -> Option<Out> {
     let files: Vec<PageFile> = f.get(&FILES)?;
-    let own: Vec<&PageFile> =
-        files.iter().filter(|x| x.own && !matches!(x.kind, FileKind::Page | FileKind::Other)).collect();
+    let own: Vec<&PageFile> = files.iter().filter(|x| x.own && TIMELESS.contains(&x.kind)).collect();
     if own.is_empty() {
         return Some(Out::new(Status::Good, "The page names no files of its own").from(f, &FILES));
     }
@@ -449,6 +458,7 @@ fn browser_cache(f: &FactSet, wordpress: bool) -> Option<Out> {
         "Set a long browser cache time, ideally a year, for images, styles, scripts and fonts. Most hosting panels can do this. Give a changed file a new name or a version number in its address, so visitors still get the new one."
     };
     let all = count(own.len(), "file", "files");
+    let old = own.iter().filter(|x| old_copy(x)).count();
     let out = if !unkept.is_empty() {
         let mut value = format!("Not set on {} of {all}", unkept.len());
         let mut why = format!(
@@ -477,6 +487,19 @@ fn browser_cache(f: &FactSet, wordpress: bool) -> Option<Out> {
             how,
             "Under an hour",
         ))
+    } else if old > 0 {
+        let cdn = f.get(&CACHE).and_then(|c| c.cdn).unwrap_or_else(|| "the CDN".into());
+        Out::new(Status::Problem, format!("On, but {cdn} still sends old copies of {old} of {all}, with a shorter time"))
+            .fix(fix(
+                Group::WorthFixing,
+                "Clear the files your CDN has stored",
+                format!(
+                    "The site tells browsers to keep its files for long enough, but {cdn} still sends copies of {} from before that setting. We saw that by asking for fresh ones.",
+                    count(old, "file", "files")
+                ),
+                "Open the CDN's page in the hosting panel, or the CDN's own website, and clear its whole cache once. Nothing on the site needs to change.",
+                "A few minutes",
+            ))
     } else if under_year > 0 {
         Out::new(
             Status::Info,
@@ -496,7 +519,12 @@ fn page_size(f: &FactSet) -> Option<Out> {
     if skipped > 0 {
         value.push_str(&format!(", without {} we couldn't measure", count(skipped, "file", "files")));
     }
-    value.push_str(", without videos, embeds and what styles or scripts load");
+    let video = own_start_videos(f);
+    let videos = if video.is_some() { "other videos" } else { "videos" };
+    value.push_str(&format!(", without {videos}, embeds and what styles or scripts load"));
+    if let Some((what, size)) = &video {
+        value.push_str(&format!(". {}, up to {} of that", capital(what), bytes(*size)));
+    }
     let cut = f.get(&PAGE_CUT) == Some(true);
     if cut {
         value = format!("Over {}. The page itself was too long to read to the end", bytes(total));
@@ -521,7 +549,7 @@ fn page_size(f: &FactSet) -> Option<Out> {
             "Two to four hours",
         ))
     } else if total > 1600 * 1024 {
-        let why = if certain < total { ". Some image sizes are estimates" } else { "" };
+        let why = if certain < total { ". Some sizes are estimates" } else { "" };
         Out::new(Status::Info, format!("{value}, target 1.6 MB{why}"))
     } else {
         // This is only a part of what a visitor downloads, so it can't prove that the page is light.
@@ -534,6 +562,18 @@ fn page_size(f: &FactSet) -> Option<Out> {
         ))
         .from(f, &PAGE_BYTES),
     )
+}
+
+/// Videos that play without a click, in words, and their size together. Browsers decide how much
+/// of a video to load, so this is the most it can be.
+pub fn own_start_videos(f: &FactSet) -> Option<(String, u64)> {
+    let sizes: Vec<u64> = f.get(&FILES)?.iter().filter(|x| x.kind == FileKind::Video).map(|x| x.bytes).collect();
+    let what = match sizes.len() {
+        0 => return None,
+        1 => "one video starts by itself".into(),
+        n => format!("{} videos start by themselves", number_word(n)),
+    };
+    Some((what, sizes.iter().sum()))
 }
 
 /// How many large images a phone downloads for sure, and their size together.
@@ -557,7 +597,7 @@ pub fn certain_bytes(f: &FactSet) -> Option<u64> {
 }
 
 /// Said wherever we call the images fine.
-const BACKGROUNDS: &str = "Background pictures that styles load weren't checked";
+const BACKGROUNDS: &str = "Background pictures that style files load weren't checked";
 
 fn image_files(f: &FactSet) -> Option<Out> {
     let (large, size) = large_images(f)?;
@@ -641,9 +681,14 @@ fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
         count(scripts, "script", "scripts"),
         count(styles, "style file", "style files")
     );
-    let all = f.get(&FILES)?.iter().filter(|x| x.kind == FileKind::Script).count();
+    let files = f.get(&FILES)?;
+    let all = files.iter().filter(|x| x.kind == FileKind::Script).count();
     if all > MANY_SCRIPTS {
         value.push_str(&format!(". The page names {all} script files in all"));
+    }
+    let heavy = files.iter().filter(|x| x.kind == FileKind::Script && x.bytes > HEAVY_SCRIPT).max_by_key(|x| x.bytes);
+    if let Some(x) = heavy {
+        value.push_str(&format!(". The largest script, {}, is {}", x.name, bytes(x.bytes)));
     }
     let out = if let Some(slow) = held_up(f) {
         value.push_str(&format!(". {}", capital(&slow.took())));
@@ -659,7 +704,7 @@ fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
             unblock_how(wordpress),
             "One to three hours",
         ))
-    } else if all > MANY_SCRIPTS {
+    } else if all > MANY_SCRIPTS || heavy.is_some() {
         Out::new(Status::Info, value)
     } else {
         Out::new(Status::Good, value)
@@ -669,6 +714,8 @@ fn blocking(f: &FactSet, wordpress: bool) -> Option<Out> {
 
 /// More script files than this are worth a mention. The number alone doesn't make a page slow.
 const MANY_SCRIPTS: usize = 40;
+/// A script above this is named. Also only a hint, because we don't measure how long it runs.
+const HEAVY_SCRIPT: u64 = 300 * 1024;
 
 impl SlowFile {
     pub fn label(&self) -> String {
@@ -1374,6 +1421,7 @@ mod tests {
             bytes,
             own: true,
             keep_seconds: None,
+            fresh_keep_seconds: None,
             could_save: None,
             unsure,
         };
@@ -1407,6 +1455,7 @@ mod tests {
                 bytes: 10,
                 own: true,
                 keep_seconds: *t,
+                fresh_keep_seconds: None,
                 could_save: None,
                 unsure: false,
             };

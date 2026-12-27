@@ -369,6 +369,7 @@ mod tests {
             bytes: 700 << 10,
             own: true,
             keep_seconds: Some(99_999_999),
+            fresh_keep_seconds: None,
             could_save: None,
             unsure: false,
         };

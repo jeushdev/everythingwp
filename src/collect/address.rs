@@ -2,6 +2,7 @@
 
 use super::{cache, html};
 use crate::cause;
+use crate::checks;
 use crate::facts::*;
 use crate::net::{Client, Followed, Limits, NetError, Response};
 use crate::text;
@@ -86,6 +87,10 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
     f.put(&FINAL_URL, text::clean(first.response.url.as_str(), 300), address);
     f.put(&WORDPRESS_SEEN, wordpress_seen(&first.response), address);
     f.put(&PAGE_CUT, first.response.cut, address);
+    f.put(&FIRST_VISIT, sample(&first), address);
+    if let Some(php) = php_label(&first.response) {
+        f.put(&PHP_VERSION, php, address);
+    }
     f.put(&REDIRECTS, first.redirects as u64, address);
     let private_path =
         first.response.url.path().split('/').any(|p| matches!(p, "cart" | "checkout" | "my-account" | "basket"));
@@ -114,6 +119,13 @@ pub async fn collect(client: &Client, url: Url, scheme_was_added: bool, say: &dy
         _ => measure_files(client, f, &first, &parts).await,
     }
     page
+}
+
+/// The PHP version, on sites that tell everyone: "PHP/8.1.34".
+fn php_label(r: &Response) -> Option<String> {
+    let label = r.header("x-powered-by")?;
+    let version = label.split("PHP/").nth(1)?.split(|c: char| !c.is_ascii_digit() && c != '.').next()?;
+    (text::version_parts(version).len() >= 2).then(|| text::clean(version, 20))
 }
 
 /// Paths and labels that WordPress adds by itself. A site can hide them, so false isn't proof.
@@ -194,7 +206,7 @@ impl Round {
 async fn time_page(client: &Client, start: &Url, page: &Url) -> Result<Visits, Visit> {
     let mut v = Visits::default();
     let began = Instant::now();
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis());
+    let seed = began_at();
     let skip = |n: usize| {
         let mut url = page.clone();
         url.query_pairs_mut().append_pair("ewp-check", &format!("{seed}{n}"));
@@ -316,6 +328,39 @@ fn owner(url: &Url) -> String {
     }
 }
 
+/// How large a video is, without downloading it.
+async fn video_size(client: &Client, file: &html::NamedFile, page: &Url) -> Option<Response> {
+    let mut r = client.look(file.url.clone(), &as_phone(file.kind, page), AGAIN_LIMIT).await.ok()?.response;
+    if r.status == 200 {
+        r.sent_bytes = r.header("content-length")?.trim().parse().ok()?;
+    }
+    Some(r)
+}
+
+/// Asks past the cache for files that say they may be kept only briefly. A CDN can go on sending
+/// copies from before the site's settings changed. Returns what the fresh copies say.
+async fn fresh_copies(client: &Client, stored: Vec<(usize, &Url)>) -> Vec<(usize, u64)> {
+    let began = Instant::now();
+    let seed = began_at();
+    futures_util::stream::iter(stored.into_iter().take(60))
+        .map(|(at, url)| async move {
+            let mut url = url.clone();
+            url.query_pairs_mut().append_pair("ewp-check", &format!("{seed}{at}"));
+            let in_time = began.elapsed() < FILES_TIME;
+            let r = if in_time { client.look(url, &[], AGAIN_LIMIT).await.ok()?.response } else { return None };
+            (r.status == 200 && !cache::from_store(&r)).then(|| Some((at, keep_seconds(&r)?))).flatten()
+        })
+        .buffer_unordered(4)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await
+}
+
+/// A number that no earlier visit used, for addresses that no cache can know.
+fn began_at() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis())
+}
+
 /// A file that holds the page up is timed again when it took longer than this.
 const HOLDS_UP: f64 = 1000.0;
 const AGAIN_LIMIT: Limits = Limits { time: Duration::from_secs(10), ..FILE_LIMIT };
@@ -373,6 +418,9 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
             if began.elapsed() > FILES_TIME || total.load(std::sync::atomic::Ordering::Relaxed) > FILES_BYTES {
                 return (i, None, 0.0);
             }
+            if file.kind == FileKind::Video {
+                return (i, video_size(client, file, page_url).await, 0.0);
+            }
             let (got, ms) = fetch(client, file, page_url, FILE_LIMIT).await;
             if let Some(r) = &got {
                 total.fetch_add(r.sent_bytes, std::sync::atomic::Ordering::Relaxed);
@@ -399,6 +447,7 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     let mut sizes: HashMap<&Url, u64> = HashMap::new();
     let mut small: Option<(&Url, u64)> = None;
     let mut missing = vec![];
+    let mut stored = vec![];
     let mut slow = vec![];
     for (i, response, ms) in &results {
         let named = &parts.files[*i];
@@ -421,6 +470,9 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
         let own = owner(&named.url) == page_owner;
         let mut file = describe(r, named.kind, own, text::file_name(named.url.path()));
         file.unsure = named.unsure;
+        if own && checks::kept_briefly(&file) && (cache::cdn(r).is_some() || cache::from_store(r)) {
+            stored.push((files.len(), &named.url));
+        }
         sizes.insert(&named.url, file.bytes);
         let plain_file = matches!(named.kind, FileKind::Style | FileKind::Script);
         if plain_file && own && file.bytes < 60_000 && cache::cdn(r).is_none() && small.is_none_or(|s| file.bytes < s.1)
@@ -428,6 +480,9 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
             small = Some((&named.url, file.bytes));
         }
         files.push(file);
+    }
+    for (at, seconds) in fresh_copies(client, stored).await {
+        files[at].fresh_keep_seconds = Some(seconds);
     }
     f.put(&PLAIN_TEXT_FILES, files.iter().filter(|x| x.own && x.could_save.is_some()).count() as u64, source);
     f.put(&PAGE_BYTES, files.iter().map(|x| x.bytes).sum::<u64>(), source);
@@ -441,7 +496,7 @@ async fn measure_files(client: &Client, f: &mut FactSet, first: &Followed, parts
     f.put(&BLOCKING_STYLES, parts.blocking_styles.len() as u64, source);
 
     // The first image that is big enough to be the main one. Logos and icons are passed over.
-    let main = parts.images.iter().take(8).find(|i| {
+    let main = parts.images.iter().filter(|i| !i.logo).take(8).find(|i| {
         i.width.is_none_or(|w| w >= 300) && sizes.get(&i.url).is_some_and(|b| *b >= 20_000 || i.width.is_some())
     });
     f.put(&MAIN_IMAGE_LATE, main.is_some_and(|i| i.late), source);
@@ -477,7 +532,16 @@ fn describe(r: &Response, kind: FileKind, own: bool, name: String) -> PageFile {
             could_save = Some(saved);
         }
     }
-    PageFile { name, kind, bytes: r.sent_bytes, own, keep_seconds: keep_seconds(r), could_save, unsure: false }
+    PageFile {
+        name,
+        kind,
+        bytes: r.sent_bytes,
+        own,
+        keep_seconds: keep_seconds(r),
+        fresh_keep_seconds: None,
+        could_save,
+        unsure: false,
+    }
 }
 
 fn gzip_size(data: &[u8]) -> u64 {
@@ -509,6 +573,18 @@ fn keep_seconds(r: &Response) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn php_is_read_only_from_a_real_version() {
+        let php = |label: &'static str| {
+            let mut headers = hyper::header::HeaderMap::new();
+            headers.insert("x-powered-by", hyper::header::HeaderValue::from_static(label));
+            php_label(&Response { headers, ..Response::empty("https://x.test/") })
+        };
+        assert_eq!(php("PHP/7.4.33").as_deref(), Some("7.4.33"));
+        assert_eq!(php("PleskLin, PHP/8.1.34-ubuntu").as_deref(), Some("8.1.34"));
+        assert_eq!((php("PHP/"), php("Express"), php("PHP/x")), (None, None, None));
+    }
 
     #[test]
     fn owners() {

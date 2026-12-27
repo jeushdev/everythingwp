@@ -148,6 +148,7 @@ fn large_photos_on_a_fast_server_are_worth_fixing_not_the_cause() {
         bytes: 6 << 20,
         own: true,
         keep_seconds: Some(31_536_000),
+        fresh_keep_seconds: None,
         could_save: None,
         unsure: false,
     };
@@ -309,6 +310,7 @@ fn a_week_of_browser_cache_ranks_below_large_images() {
             bytes: 1 << 20,
             own: true,
             keep_seconds: keep,
+            fresh_keep_seconds: None,
             could_save: None,
             unsure: false,
         };
@@ -329,6 +331,7 @@ fn large_images_are_the_job_when_they_are_the_weight() {
         bytes: n,
         own: true,
         keep_seconds: Some(31_536_000),
+        fresh_keep_seconds: None,
         could_save: None,
         unsure: false,
     };

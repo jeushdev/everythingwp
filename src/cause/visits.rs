@@ -9,6 +9,24 @@ fn far(middle: f64) -> f64 {
     (middle * 2.0).max(1000.0)
 }
 
+/// Our very first visit, when it was far slower than both kinds of visits after it. It comes before
+/// the counted ones, so without this nobody would hear about it.
+pub fn slow_first_visit(f: &FactSet) -> Option<f64> {
+    let first = f.get(&FIRST_VISIT)?;
+    let normal = f.get(&TIMING)?.middle(|s| s.server_ms);
+    let built = f.uncached().map_or(0.0, |u| u.middle(|s| s.server_ms));
+    (first.server_ms > far(normal.max(built))).then_some(first.server_ms)
+}
+
+pub fn first_visit(f: &FactSet) -> Option<String> {
+    let first = slow_first_visit(f)?;
+    Some(format!(
+        " On our very first visit the server took {} to answer, and later about {}. That can happen when the server or a cache has to start up again after a quiet time, and then the first visitor waits. One visit doesn't prove it, so test again after a quiet hour.",
+        seconds_long(first),
+        seconds_long(f.get(&TIMING)?.middle(|s| s.server_ms))
+    ))
+}
+
 /// Times of the visits that skipped the cache, in order. The slow ones at the start come first.
 fn slow_start(f: &FactSet) -> Option<(Vec<f64>, Vec<f64>, f64)> {
     let u = f.uncached()?;

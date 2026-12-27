@@ -4,12 +4,15 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Started by hand, it only builds every download, for practice. Nothing is published.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   draft:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,6 +36,7 @@ jobs:
 
   build:
     needs: draft
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: write
       id-token: write
@@ -72,9 +76,24 @@ jobs:
             cp target/${{ matrix.target }}/release/everythingwp pack/
             tar czf ${{ matrix.file }} -C pack .
           fi
+      - name: Try it
+        # The Linux and Apple builds can run here. The Intel one runs through Apple's translator.
+        run: |
+          mkdir try && cd try
+          case "${{ matrix.file }}" in *.zip) 7z x ../${{ matrix.file }} ;; *) tar xzf ../${{ matrix.file }} ;; esac
+          ./everythingwp --version
+          ./everythingwp explain site-health > /dev/null
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+          retention-days: 7
       - uses: actions/attest@v4
+        if: github.event_name == 'push'
         with:
           subject-path: ${{ matrix.file }}
-      - run: gh release upload "$GITHUB_REF_NAME" ${{ matrix.file }}
+      - if: github.event_name == 'push'
+        run: gh release upload "$GITHUB_REF_NAME" ${{ matrix.file }}
         env:
           GH_TOKEN: ${{ github.token }}

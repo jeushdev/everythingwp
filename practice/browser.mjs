@@ -67,6 +67,8 @@ const PAGES = {
   'a slow style that is missing': { head: '<link rel="stylesheet" href="/missing-slow-2500.css">', body: '<p>Text</p>' },
   'slow files that hold nothing up': { head: '<script defer src="/slow-2500.js"></script><script async src="/slow-2600.js"></script><link rel="stylesheet" href="/slow-2700.css" media="print">', body: '<p>Text</p><script src="/slow-2800.js"></script>' },
   'missing files': { head: '<link rel="stylesheet" href="/missing.css"><script defer src="/missing.js"></script>', body: '<p>Text</p><img src="/missing.png"><img src="/a.jpg">' },
+  'a video that starts by itself': '<video autoplay muted loop playsinline src="/start.mp4"></video><video autoplay muted><source type="video/ogg; codecs=theora" src="/old.ogv"><source type="video/mp4" src="/second.mp4"></video><video preload="none" src="/click.mp4"></video>',
+  'pictures behind text': '<div style="height:200px;background-image:url(/back.jpg)">Text</div><div style="height:200px;color:red;background: #fff url(\'/other-back.jpg\') center">Text</div><div style="display:none;background-image:url(/unseen.jpg)">Text</div>',
   'a great many scripts': { body: Array.from({ length: 60 }, (_, i) => `<script defer src="/part-${i}.js"></script>`).join('') },
   // Bot checks that hosts send with a normal status. A browser gets past them by itself.
   'a bot check with a form': { check: '<title>One moment, please...</title></head><body><h1>Please wait while your request is being verified...</h1><form id="wsidchk-form" style="display:none" action="" method="get"><input type="hidden" id="wsidchk" name="wsidchk"/></form><script>document.addEventListener("DOMContentLoaded",()=>{document.getElementById("wsidchk").value=3;document.getElementById("wsidchk-form").submit()})</script>', body: '<p>Text</p>' },
@@ -111,6 +113,7 @@ function file(path, headers) {
   if (width) size = width * 150;
   if (name === 'for-phones.jpg' && !(phone && /image\/webp/.test(headers.accept || ''))) size = 390 * 1024;
   if (name === 'hidden.jpg' || name === 'wide.jpg') size = 380 * 1024;
+  if (/\.(mp4|ogv)$/.test(name)) return [200, { 'content-type': 'video/mp4', ...cache }, noise];
   return [200, { 'content-type': name.endsWith('woff2') ? 'font/woff2' : 'image/jpeg', ...cache }, photo(size)];
 }
 
@@ -119,7 +122,7 @@ function answer(request, reply) {
   const name = Object.keys(PAGES).find((n) => path === `/${slug(n)}/` || path.startsWith(`/${slug(n)}/hop`));
   if (!name) {
     const [status, headers, body] = path === '/favicon.ico' ? [204, {}, ''] : file(path, request.headers);
-    return void setTimeout(() => reply.writeHead(status, headers).end(body), Number(/slow-(\d+)/.exec(path)?.[1] ?? 0));
+    return void setTimeout(() => reply.writeHead(status, { ...headers, 'content-length': Buffer.byteLength(body) }).end(body), Number(/slow-(\d+)/.exec(path)?.[1] ?? 0));
   }
   let page = PAGES[name];
   if (page === 'phones') page = /Mobile/.test(request.headers['user-agent']) ? '<img src="/phone.jpg">' : '<img src="/wide.jpg">';
@@ -252,7 +255,7 @@ function compare(a, c, real) {
   if (!real && c.pages > 1) return { wrong: ['takes the first answer for the page, but Chrome is sent on'], open };
   if (a.visit.result !== 'loaded') return { wrong, open, visit: `${a.visit.result}: ${a.visit.why ?? JSON.stringify(a.visit)}` };
   const listed = a.fact('page.files').slice(1);
-  const got = [...c.files.values()].filter((f) => f.status === 200 && f.url !== c.url);
+  const got = [...c.files.values()].filter((f) => (f.status === 200 || f.status === 206) && f.url !== c.url);
   const missing = [...c.files.values()].filter((f) => f.status === 404 || f.status === 410);
   const find = (x) => got.filter((g) => nameOf(g.url) === x.name || (x.name.endsWith('…') && nameOf(g.url).startsWith(x.name.slice(0, -1))) || (x.url && x.url === g.url));
   // A file that the audit is sure of must be one Chrome downloads, at the same size.
@@ -263,9 +266,10 @@ function compare(a, c, real) {
   }
   // A file that the page's own tags name and Chrome downloads must be counted. The report says
   // that files loaded by styles aren't, which is how most fonts load.
-  const kinds = { Script: 'script', Stylesheet: 'style', Image: 'image', Font: 'font' };
+  const kinds = { Script: 'script', Stylesheet: 'style', Image: 'image', Font: 'font', Media: 'video' };
   const unsure = listed.some((x) => x.unsure);
-  for (const g of got.filter((g) => kinds[g.type] && (g.type === 'Font' ? g.early : g.direct || g.early) && !g.url.startsWith('data:') && c.html.includes(nameOf(g.url)))) {
+  const wanted = (g) => g.direct || g.early || (g.type === 'Media' && /<video[^>]*autoplay/.test(c.html)) || (!real && g.type === 'Image');
+  for (const g of got.filter((g) => kinds[g.type] && (g.type === 'Font' ? g.early : wanted(g)) && !g.url.startsWith('data:') && c.html.includes(nameOf(g.url)))) {
     if (!listed.some((x) => find(x).includes(g))) (g.type === 'Image' && unsure ? open : wrong).push(`misses ${nameOf(g.url)} (${g.type.toLowerCase()}, ${g.bytes} bytes)`);
   }
   // Nothing may be called large that Chrome gets small.

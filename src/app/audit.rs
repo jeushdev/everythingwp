@@ -305,6 +305,12 @@ pub fn run(args: Args) -> Outcome {
         google_test(&args, key.as_deref(), &mut facts).await;
     });
 
+    // Every page comes from the same PHP. What an inside source said counts for more.
+    if facts.site.get(&PHP_VERSION).is_none()
+        && let Some(php) = facts.pages.iter().find_map(|p| p.facts.get(&PHP_VERSION))
+    {
+        facts.site.put(&PHP_VERSION, php, Source::Address);
+    }
     for page in &mut facts.pages {
         if !args.allow_private
             && let Visit::Failed(why) = &mut page.visit

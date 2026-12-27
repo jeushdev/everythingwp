@@ -106,7 +106,7 @@ pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&s
                 p { (tally_sentence(a)) }
                 (results(a, version))
                 @if a.facts.pages.iter().any(|p| p.facts.get(&FILES).is_some()) {
-                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view. Videos, embeds, fonts and other files that styles or scripts load aren’t counted, so the real total can be larger. Phones may load estimated images smaller, or not at all." }
+                    p.note { "Images and page size are measured as " (images::SCREEN) " would load them, with the whole page scrolled into view. Videos that wait for a click, embeds, fonts and other files that styles or scripts load aren’t counted, so the real total can be larger. Phones may load estimated images smaller, or not at all." }
                 }
                 (compared(a))
             }
@@ -273,7 +273,7 @@ fn technical(a: &Audit) -> Html {
                             thead { tr { th scope="col" { "File (name from the site)" } th scope="col" { "Kind" } th scope="col" { "Size" } th scope="col" { "Browser may keep it" } th scope="col" { "Owner" } } }
                             tbody { @for f in files.iter().take(25) { tr {
                                 td { (f.name) }
-                                td { (match f.kind { FileKind::Page => "Page", FileKind::Style => "Style", FileKind::Script => "Script", FileKind::Image => "Image", FileKind::Font => "Font", FileKind::Other => "Other" }) }
+                                td { (match f.kind { FileKind::Page => "Page", FileKind::Style => "Style", FileKind::Script => "Script", FileKind::Image => "Image", FileKind::Font => "Font", FileKind::Video => "Video", FileKind::Other => "Other" }) }
                                 td { (bytes(f.bytes)) @if let Some(s) = f.could_save { ", " (bytes(s)) " less if compressed" } }
                                 td { (keep(f.keep_seconds)) }
                                 td { (if f.own { "This site" } else { "Another company" }) }

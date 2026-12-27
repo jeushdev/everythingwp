@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use steady::varies;
 pub use steady::{ARRIVAL_LIMIT, PAINT_LIMIT, SERVER_LIMIT, WAIT_LIMIT, arrives_slowly, is_slow, near_a_limit};
 use url::Url;
+pub use visits::slow_first_visit;
 
 pub const MOST_FIXES: usize = 5;
 
@@ -226,6 +227,7 @@ fn judge(page: &PageFacts, facts: &Facts, today: Date) -> Verdict {
     let mut v = weigh(page, facts, today);
     // The other verdicts already talk about visits that differ, or have no times at all.
     if !matches!(v.kind, Kind::Unclear | Kind::Blocked | Kind::Failed) {
+        v.summary.extend(visits::first_visit(&page.facts));
         v.summary.extend(visits::first_build(&page.facts));
         v.summary.extend(visits::rare_slow_visits(&page.facts));
     }

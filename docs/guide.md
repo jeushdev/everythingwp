@@ -85,16 +85,22 @@ on top. Each says how sure we are:
 a way that skips most caches. The report shows the middle time and the range. The good limits
 are Google's: 0.8 seconds before anything can appear, and 0.6 seconds for the server's own
 answer. A page that starts in time but needs more than 1.8 seconds to arrive completely is
-reported too, which is our own limit. When the visits that skip the cache fail, the headline
-says so, because the page could still be slow for logged-in people. The time depends on where you test from, so the report says where that was. Use
-`--from "Manila, home connection"` to word it yourself.
+reported too, which is our own limit.
+
+A page can arrive fast and still stay blank, because browsers wait for some scripts and styles
+before they show anything. Those that take over a second are timed twice more. If nothing can
+appear within 1.8 seconds, which is Google's limit, the report names the file.
+
+When the visits that skip the cache fail, the headline says so, because the page could still be
+slow for logged-in people. The time depends on where you test from, so the report says where
+that was. Use `--from "Manila, home connection"` to word it yourself.
 
 **Limits marked "our own"** are our judgement, not a published standard. Examples are 300 KB for
 one image and 512 MB of memory for a shop.
 
 ## Giving it more to check
 
-The address alone answers about a third of the 24 checks. Each kind of access adds more.
+The address alone answers about a third of the 25 checks. Each kind of access adds more.
 
 ### The WordPress dashboard
 
@@ -206,7 +212,12 @@ answer. `everythingwp explain exit-codes` lists the exit codes.
 
 **"The site turned the test away."** A firewall such as Cloudflare or Wordfence blocked the
 visits. That says nothing about the site's speed. Ask whoever runs the firewall to let you
-through, or try another connection.
+through, or try another connection. Some hosts send a bot check that looks like a normal page.
+The program recognises the common ones and doesn't audit them as if they were the site.
+
+**"Clear the files your CDN has stored."** The site already tells browsers to keep its files for
+long enough, but the CDN in front of it still sends copies from before that setting. Clear the
+CDN's cache once. Changing the site's settings again won't help.
 
 **"The site's speed changed too much between visits."** Run it again at a quiet time and at a
 busy time.

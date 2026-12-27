@@ -5,6 +5,9 @@ use crate::checks::{self, Group, capital, fix, number_word};
 use crate::facts::*;
 use crate::text::{bytes, seconds_long};
 
+/// Videos below this aren't worth a sentence in the summary. Our own limit.
+const HEAVY_VIDEO: u64 = 2 * 1024 * 1024;
+
 impl Look<'_> {
     /// Browsers wait for one slow script or style before they show anything.
     pub(super) fn held_up(&self) -> Option<Verdict> {
@@ -32,6 +35,16 @@ impl Look<'_> {
 
     pub(super) fn page_itself(&self) -> Verdict {
         let mut v = self.page_contents();
+        if v.kind == Kind::NoSpeedProblem && super::slow_first_visit(self.f).is_some() {
+            v.headline = "The first visit was slow, and the ones after it were fast".into();
+        }
+        if let Some((what, size)) = checks::own_start_videos(self.f).filter(|v| v.1 > HEAVY_VIDEO) {
+            v.summary.push_str(&format!(
+                " {} on this page, up to {} to download. People on slow connections or limited data feel that, and only a browser can tell how much of it a phone loads.",
+                capital(&what),
+                bytes(size)
+            ));
+        }
         if self.f.uncached().is_none() {
             v.summary.push(' ');
             v.summary.push_str(self.why_not_without_cache());

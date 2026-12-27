@@ -37,6 +37,8 @@ pub struct PageImage {
     pub url: Url,
     pub late: bool,
     pub width: Option<u32>,
+    /// It's in the page's top bar or called a logo, so it isn't the main content.
+    pub logo: bool,
 }
 
 pub fn read(text: &str, page: &Url) -> PageParts {
@@ -84,7 +86,7 @@ pub fn read(text: &str, page: &Url) -> PageParts {
     let head = doc.select(&select("head")).next();
     let in_head = |e: &ElementRef| head.is_some_and(|h| e.ancestors().any(|a| a.id() == h.id()));
 
-    for e in doc.select(&select("script[src], link[href], img, video[poster]")) {
+    for e in doc.select(&select("script[src], link[href], img, video, [style*='url(']")) {
         if inside_noscript(&e) {
             continue;
         }
@@ -154,15 +156,28 @@ pub fn read(text: &str, page: &Url) -> PageParts {
                 let Some((choice, late)) = chosen_image(&e) else { continue };
                 let Some(url) = link(&choice.address) else { continue };
                 let width = v.attr("width").and_then(|w| w.trim().trim_end_matches("px").parse().ok());
-                parts.images.push(PageImage { url: url.clone(), late, width });
+                parts.images.push(PageImage { url: url.clone(), late, width, logo: is_logo(&e) });
                 // A late image that the page's styles hide is never downloaded, and only a browser
                 // knows which ones are hidden.
                 found.push(NamedFile { url, kind: FileKind::Image, unsure: choice.unsure || late });
             }
-            _ => {
+            "video" => {
                 if let Some(url) = v.attr("poster").and_then(link) {
                     found.push(NamedFile { url, kind: FileKind::Image, unsure: false });
                 }
+                // Browsers decide for themselves how much of a video to load.
+                if v.attr("autoplay").is_some()
+                    && let Some(url) = video_file(&e).and_then(|a| link(&a))
+                {
+                    found.push(NamedFile { url, kind: FileKind::Video, unsure: true });
+                }
+            }
+            _ => {}
+        }
+        // A picture behind an element that styles may hide, so only a browser knows if it's loaded.
+        for address in backgrounds(v.attr("style").unwrap_or("")) {
+            if let Some(url) = link(address) {
+                found.push(NamedFile { url, kind: FileKind::Image, unsure: true });
             }
         }
     }
@@ -248,6 +263,43 @@ fn chosen_image(e: &ElementRef) -> Option<(images::Choice, bool)> {
     Some((choice, late))
 }
 
+/// The first file of a video that phones can play.
+fn video_file(e: &ElementRef) -> Option<String> {
+    let playable = |s: &ElementRef| {
+        let kind = s.value().attr("type").unwrap_or("").to_ascii_lowercase();
+        s.value().name() == "source"
+            && ["", "video/mp4", "video/webm"].contains(&kind.split(';').next().unwrap_or("").trim())
+    };
+    let inside = || e.children().filter_map(ElementRef::wrap).find(playable).and_then(|s| s.value().attr("src"));
+    e.value().attr("src").or_else(inside).filter(|s| !s.trim().is_empty()).map(str::to_string)
+}
+
+/// Addresses of background pictures in an element's own style.
+fn backgrounds(style: &str) -> Vec<&str> {
+    let mut out = vec![];
+    for (at, _) in style.match_indices("url(") {
+        // The part before it, back to the property's name.
+        let property = style[..at].rsplit(';').next().unwrap_or("").trim_start().to_ascii_lowercase();
+        let Some((address, _)) = style[at + 4..].split_once(')') else { continue };
+        let address = address.trim().trim_matches(['"', '\'']);
+        if property.starts_with("background") && !address.is_empty() && !address.starts_with("data:") {
+            out.push(address);
+        }
+    }
+    out
+}
+
+fn is_logo(e: &ElementRef) -> bool {
+    let named = |e: &ElementRef| {
+        ["class", "id"].iter().filter_map(|a| e.value().attr(a)).any(|v| v.to_ascii_lowercase().contains("logo"))
+    };
+    let file = e.value().attr("src").unwrap_or("").rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    file.contains("logo")
+        || named(e)
+        || e.ancestors().filter_map(ElementRef::wrap).take(3).any(|a| named(&a))
+        || e.ancestors().filter_map(ElementRef::wrap).any(|a| a.value().name() == "nav")
+}
+
 fn inside_noscript(e: &ElementRef) -> bool {
     e.ancestors().filter_map(ElementRef::wrap).any(|a| matches!(a.value().name(), "noscript" | "template"))
 }
@@ -309,6 +361,33 @@ mod tests {
         let urls: Vec<_> = p.images.iter().map(|i| i.url.as_str()).collect();
         assert_eq!(urls, ["https://x.test/shop/big.jpg", "https://cdn.test/b.jpg"]);
         assert!(p.images[0].late && p.images[1].late);
+    }
+
+    #[test]
+    fn videos_and_backgrounds_written_in_the_page_are_seen() {
+        let p = page(
+            r#"<video src=/click.mp4></video><video autoplay src=/a.mp4></video>
+            <video autoplay><source type="video/ogg" src=/b.ogv><source type="video/mp4" src=/b.mp4></video>
+            <div style="color:red; background-image: url('/back.jpg')"></div><div style="background:url(data:x)"></div>
+            <div style="mask: url(/mask.svg)"></div>"#,
+        );
+        let files: Vec<_> = p.files.iter().map(|f| (f.url.path(), f.kind, f.unsure)).collect();
+        let expected = [
+            ("/a.mp4", FileKind::Video, true),
+            ("/b.mp4", FileKind::Video, true),
+            ("/back.jpg", FileKind::Image, true),
+        ];
+        assert_eq!(files, expected);
+    }
+
+    #[test]
+    fn a_logo_is_not_the_main_image() {
+        let logos = |html: &str| page(html).images.iter().map(|i| i.logo).collect::<Vec<_>>();
+        assert_eq!(logos("<img class=custom-logo src=/a.png><a class=site-logo><img src=/b.png></a>"), [true, true]);
+        assert_eq!(
+            logos("<img src=/uploads/Logo-2.png><nav><img src=/c.png></nav><img src=/hero.jpg>"),
+            [true, true, false]
+        );
     }
 
     #[test]

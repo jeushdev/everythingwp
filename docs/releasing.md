@@ -10,10 +10,13 @@ publishes it.
    `Cargo.toml`, `README.md`, `docs/guide.md` and `.github/ISSUE_TEMPLATE/config.yml`.
 3. In the repository's settings, switch on *Private vulnerability reporting* under *Security*.
 4. Wait until the *Tests* workflow passes on all three systems.
-5. Practise. Push a tag that ends in `-rc.1`, as in step 3 below, and try the draft's Windows
+5. Practise the builds. On the *Actions* page, open *Release* and choose *Run workflow*. It builds
+   every download and keeps them with that run for a week, without a tag, a draft or a release.
+   The record of where a file was built only works once the repository is public.
+6. Practise the whole thing. Push a tag that ends in `-rc.1`, as in step 3 below, and try the draft's Windows
    file on a real computer. Delete the draft and the tag afterwards. Don't practise on
    crates.io, because a version there can never be replaced.
-6. Delete the "Not released yet" note near the top of `README.md`, and say in *Questions* which
+7. Delete the "Not released yet" note near the top of `README.md`, and say in *Questions* which
    kinds of real sites it has been tried on. Don't name clients.
 
 ## Each time

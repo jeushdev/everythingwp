@@ -104,6 +104,12 @@ pub fn labels(r: &Response) -> Vec<CacheLabel> {
     out
 }
 
+/// Whether a cache in front of the site sent this answer from its store.
+pub fn from_store(r: &Response) -> bool {
+    let aged = r.header("age").and_then(|a| a.trim().parse::<u64>().ok()).is_some_and(|a| a > 0);
+    aged || labels(r).iter().any(|l| l.answer == Answer::Hit)
+}
+
 /// A cache plugin's name, and the end of the page from its note onwards.
 pub fn note(r: &Response) -> Option<(&'static str, String)> {
     let tail = String::from_utf8_lossy(&r.body[r.body.len().saturating_sub(3000)..]).to_ascii_lowercase();
@@ -178,18 +184,7 @@ mod tests {
         for (k, v) in headers {
             map.append(HeaderName::try_from(*k).unwrap(), HeaderValue::from_str(v).unwrap());
         }
-        Response {
-            url: "https://x.test/".parse().unwrap(),
-            status: 200,
-            headers: map,
-            body: body.into(),
-            sent_bytes: 0,
-            connect_ms: 0.0,
-            trip_ms: 0.0,
-            server_ms: 0.0,
-            body_ms: 0.0,
-            cut: false,
-        }
+        Response { headers: map, body: body.into(), ..Response::empty("https://x.test/") }
     }
 
     #[test]

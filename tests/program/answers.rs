@@ -222,3 +222,64 @@ fn missing_files_are_named() {
             || report.contains("without 1 file we couldn&#39;t measure")
     );
 }
+
+#[test]
+fn a_slow_first_visit_is_told_even_when_the_rest_are_fast() {
+    let n = AtomicUsize::new(0);
+    let s = site(move |_, c| {
+        if n.fetch_add(1, Ordering::SeqCst) == 0 {
+            wait(2500);
+        }
+        page(c, "<p>hello</p>");
+    });
+    let r = audit(&s, "/");
+    let (kind, headline, why) = cause(&r);
+    assert_eq!(
+        (kind.as_str(), headline.as_str()),
+        ("no_speed_problem", "The first visit was slow, and the ones after it were fast")
+    );
+    assert!(names_seconds(&why, 2.5), "{why}");
+    assert!(!r.file("report-technical.html").contains("The page is fast without it"));
+}
+
+/// A CDN that sends stored files with the short time they had long ago.
+#[test]
+fn old_copies_in_a_cdn_are_not_blamed_on_the_site() {
+    let s = site(|path, c| {
+        if path.starts_with("/look.css") {
+            let head = if skips_cache(path) {
+                "Age: 0\r\nCache-Control: max-age=31536000"
+            } else {
+                "Age: 900\r\nCache-Control: max-age=86400"
+            };
+            return send(c, &format!("Content-Type: text/css\r\n{head}\r\n"), b"p{color:red}");
+        }
+        page(c, HEAD);
+    });
+    let v = audit(&s, "/").json();
+    let said = [&v["problems"], &v["fix_first"]].map(ToString::to_string).concat();
+    assert!(said.contains("Clear the files your CDN has stored"), "{said}");
+    assert!(!said.contains("Let browsers keep files for longer"), "{said}");
+}
+
+#[test]
+fn a_php_version_that_the_site_tells_everyone_is_checked() {
+    let s = site(|_, c| send(c, "Content-Type: text/html\r\nX-Powered-By: PHP/7.4.33\r\n", b"<p>hello</p>"));
+    let v = audit(&s, "/").json();
+    assert!(v["problems"].to_string().contains("7.4, no longer supported"), "{v}");
+}
+
+#[test]
+fn a_video_that_starts_by_itself_is_mentioned() {
+    let s = site_that_reads(|head, c| {
+        if head.contains("/film.mp4") {
+            assert!(head.starts_with("HEAD "), "the video itself is never downloaded");
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 8074183\r\n\r\n");
+        } else {
+            page(c, "<video autoplay muted src=/film.mp4></video><p>hello</p>");
+        }
+    });
+    let r = audit(&s, "/");
+    assert!(cause(&r).2.contains("One video starts by itself on this page, up to 7.7 MB"), "{}", cause(&r).2);
+    assert!(r.file("report-technical.html").contains("film.mp4"));
+}
