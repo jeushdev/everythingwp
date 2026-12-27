@@ -1,3 +1,6 @@
+mod advice;
+mod contents;
+
 use super::*;
 use jiff::civil::date;
 
@@ -31,6 +34,19 @@ fn run(pages: Vec<PageFacts>, site: FactSet) -> Diagnosis {
 }
 fn one(p: PageFacts) -> Diagnosis {
     run(vec![p], FactSet::default())
+}
+/// One of the page's own files, which browsers keep for a year.
+fn file(kind: FileKind, bytes: u64) -> PageFile {
+    PageFile {
+        name: "a.jpg".into(),
+        kind,
+        bytes,
+        own: true,
+        keep_seconds: Some(31_536_000),
+        fresh_keep_seconds: None,
+        could_save: None,
+        unsure: false,
+    }
 }
 const HOME: &str = "https://x.test/";
 
@@ -142,16 +158,7 @@ fn a_fast_site_with_old_software_has_no_speed_cause() {
 #[test]
 fn large_photos_on_a_fast_server_are_worth_fixing_not_the_cause() {
     let mut p = page(HOME, 80.0, 90.0, vec![]);
-    let photo = PageFile {
-        name: "a.jpg".into(),
-        kind: FileKind::Image,
-        bytes: 6 << 20,
-        own: true,
-        keep_seconds: Some(31_536_000),
-        fresh_keep_seconds: None,
-        could_save: None,
-        unsure: false,
-    };
+    let photo = file(FileKind::Image, 6 << 20);
     p.facts.put(&FILES, vec![photo], A);
     p.facts.put(&PAGE_BYTES, 6 << 20, A);
     let d = one(p);
@@ -304,16 +311,7 @@ fn timing_alone_is_not_called_a_stored_copy() {
 #[test]
 fn a_week_of_browser_cache_ranks_below_large_images() {
     let titles = |keep: Option<u64>| {
-        let photo = PageFile {
-            name: "a.jpg".into(),
-            kind: FileKind::Image,
-            bytes: 1 << 20,
-            own: true,
-            keep_seconds: keep,
-            fresh_keep_seconds: None,
-            could_save: None,
-            unsure: false,
-        };
+        let photo = PageFile { keep_seconds: keep, ..file(FileKind::Image, 1 << 20) };
         let mut p = page(HOME, 80.0, 90.0, vec![]);
         p.facts.put(&FILES, vec![photo], A);
         p.facts.put(&PAGE_BYTES, 1 << 20, A);
@@ -325,16 +323,7 @@ fn a_week_of_browser_cache_ranks_below_large_images() {
 
 #[test]
 fn large_images_are_the_job_when_they_are_the_weight() {
-    let photo = |n: u64| PageFile {
-        name: "a.jpg".into(),
-        kind: FileKind::Image,
-        bytes: n,
-        own: true,
-        keep_seconds: Some(31_536_000),
-        fresh_keep_seconds: None,
-        could_save: None,
-        unsure: false,
-    };
+    let photo = |n: u64| file(FileKind::Image, n);
     let mut p = page(HOME, 80.0, 90.0, vec![]);
     p.facts.put(&FILES, vec![photo(6 << 20)], A);
     p.facts.put(&PAGE_BYTES, 7 << 20, A);

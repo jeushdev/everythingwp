@@ -74,3 +74,99 @@ pub fn varies(t: &Timing) -> bool {
     let crosses = *low <= WAIT_LIMIT && *high > WAIT_LIMIT;
     spread > 300.0 && (spread > middle || (crosses && spread > middle / 2.0))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Visits with these server times, each after a connection of 100 ms.
+    fn visits(server: &[f64]) -> Timing {
+        let sample = |ms: &f64| Sample { connect_ms: 100.0, server_ms: *ms, ..Default::default() };
+        Timing { samples: server.iter().map(sample).collect() }
+    }
+
+    /// Visits whose first part takes 0.2 seconds, and the rest these times.
+    fn endings(body: &[f64]) -> Timing {
+        let sample = |ms: &f64| Sample { connect_ms: 100.0, server_ms: 100.0, body_ms: *ms, ..Default::default() };
+        Timing { samples: body.iter().map(sample).collect() }
+    }
+
+    #[test]
+    fn slow_means_past_either_limit() {
+        assert!(!slow(790.0, 590.0));
+        assert!(slow(810.0, 100.0));
+        assert!(slow(700.0, 610.0));
+        assert!(is_slow(&visits(&[610.0; 3])) && !is_slow(&visits(&[590.0; 3])));
+    }
+
+    #[test]
+    fn clearly_slow_needs_a_quarter_over_the_limit_on_three_visits_in_four() {
+        assert!(!clearly_slow(&visits(&[740.0; 4])));
+        assert!(clearly_slow(&visits(&[760.0; 4])));
+        assert!(clearly_slow(&visits(&[500.0, 900.0, 900.0, 900.0])));
+        assert!(!clearly_slow(&visits(&[500.0, 500.0, 900.0, 900.0, 900.0])));
+        // By the whole wait alone: a server inside its limit, behind a slow connection.
+        let mut far = visits(&[500.0; 4]);
+        far.samples.iter_mut().for_each(|s| s.connect_ms = 520.0);
+        assert!(clearly_slow(&far));
+        far.samples.iter_mut().for_each(|s| s.connect_ms = 480.0);
+        assert!(!clearly_slow(&far));
+    }
+
+    #[test]
+    fn often_slow_needs_two_visits_and_a_quarter_of_them() {
+        assert!(!often_slow(&visits(&[200.0, 200.0, 2000.0])), "one visit can be chance");
+        assert!(often_slow(&visits(&[200.0, 200.0, 2000.0, 2000.0])));
+        assert!(often_slow(&visits(&[200.0, 200.0, 200.0, 200.0, 200.0, 200.0, 2000.0, 2000.0])));
+        assert!(!often_slow(&visits(&[200.0, 200.0, 200.0, 200.0, 200.0, 200.0, 200.0, 2000.0, 2000.0])));
+        assert!(!often_slow(&visits(&[740.0; 4])) && often_slow(&visits(&[760.0; 4])));
+        // By the whole wait alone: a server inside its limit, behind a slow connection.
+        let mut far = visits(&[500.0; 4]);
+        far.samples.iter_mut().for_each(|s| s.connect_ms = 520.0);
+        assert!(often_slow(&far));
+    }
+
+    #[test]
+    fn a_late_end_needs_both_a_long_wait_and_a_slow_rest() {
+        assert!(!arrives_slowly(&endings(&[1500.0; 4])), "1.7 seconds in all");
+        assert!(arrives_slowly(&endings(&[1700.0; 4])), "1.9 seconds in all");
+        // The start took the time, and the rest came quickly.
+        let mut slow_start = visits(&[1500.0; 4]);
+        slow_start.samples.iter_mut().for_each(|s| s.body_ms = 900.0);
+        assert!(!arrives_slowly(&slow_start));
+        assert!(arrives_slowly(&endings(&[100.0, 2000.0, 2000.0, 2000.0])));
+        assert!(!arrives_slowly(&endings(&[100.0, 100.0, 2000.0, 2000.0, 2000.0])));
+    }
+
+    #[test]
+    fn more_visits_help_only_near_a_limit() {
+        // By the server's limit of 600: from 540 to 960.
+        assert!(!near_a_limit(&visits(&[530.0; 3])) && near_a_limit(&visits(&[550.0; 3])));
+        assert!(near_a_limit(&visits(&[950.0; 3])) && !near_a_limit(&visits(&[970.0; 3])));
+        // By the wait's limit of 800, when the server is quick.
+        let mut far = visits(&[100.0; 3]);
+        far.samples.iter_mut().for_each(|s| s.connect_ms = 640.0);
+        assert!(near_a_limit(&far));
+        far.samples.iter_mut().for_each(|s| s.connect_ms = 600.0);
+        assert!(!near_a_limit(&far));
+    }
+
+    #[test]
+    fn visits_vary_when_the_spread_is_large_beside_the_middle() {
+        assert!(!varies(&visits(&[])) && !varies(&visits(&[100.0; 3])));
+        assert!(!varies(&visits(&[50.0, 60.0, 340.0])), "0.3 seconds is never much");
+        assert!(varies(&visits(&[50.0, 100.0, 400.0])));
+        assert!(!varies(&visits(&[1400.0, 2000.0, 2600.0])), "slow either way");
+        assert!(varies(&visits(&[500.0, 800.0, 1100.0])), "good on one visit and slow on another");
+        assert!(!varies(&visits(&[600.0, 800.0, 950.0])), "the same, but close together");
+    }
+
+    #[test]
+    fn one_odd_visit_in_four_is_forgiven_on_either_side() {
+        assert!(!varies(&visits(&[100.0, 110.0, 120.0, 3000.0])));
+        assert!(!varies(&visits(&[100.0, 3000.0, 3100.0, 3200.0])));
+        assert!(varies(&visits(&[100.0, 110.0, 3000.0, 3100.0])));
+        // What is left is compared with its own middle, not with its fastest visit.
+        assert!(!varies(&visits(&[900.0, 1400.0, 1500.0, 1600.0, 9000.0])));
+    }
+}

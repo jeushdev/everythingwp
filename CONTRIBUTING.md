@@ -44,6 +44,10 @@ Facts go one way, from collecting to reporting:
 sites that misbehave, the WordPress login with its password, and every other command. A wrong
 result gets a test there first, one that fails before the fix.
 
+To see whether the tests of the checks and the cause rules notice a broken rule, install
+[cargo-mutants](https://mutants.rs) and run `cargo mutants -f src/checks.rs -- --lib`. A missed
+`>` that became `>=` is fine. Anything else needs a test.
+
 ## Rules the code keeps
 
 - It never changes a site.
