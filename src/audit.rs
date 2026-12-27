@@ -3,6 +3,7 @@
 use crate::cause::{Diagnosis, Kind, diagnose};
 use crate::checks::{self, CheckResult, Tally, tally};
 use crate::facts::Facts;
+use crate::private;
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,9 @@ pub struct Audit {
     pub made: ZonedDateTime,
     /// Where the visits came from, in the person's words or by time zone.
     pub from: String,
+    /// The client's name for the reports, when one was given.
+    #[serde(default)]
+    pub client: Option<String>,
     #[serde(default)]
     pub proxied: bool,
     /// Things that limited this audit, in our own words.
@@ -57,6 +61,7 @@ impl Audit {
             site,
             made,
             from,
+            client: None,
             proxied: false,
             warnings,
             tally: tally(&results),
@@ -126,11 +131,11 @@ pub fn folder_name(site: &str) -> String {
 /// Makes a new folder for an audit, never reusing one that exists.
 pub fn new_folder(base: &Path, audit: &Audit) -> Result<PathBuf, String> {
     let site = base.join(folder_name(&audit.site));
-    std::fs::create_dir_all(&site).map_err(|e| format!("Couldn't create {}: {e}", site.display()))?;
+    private::folder(&site)?;
     let stamp = audit.made.strftime("%Y-%m-%d-%H%M%S").to_string();
     for n in 1..100 {
         let dir = site.join(if n == 1 { stamp.clone() } else { format!("{stamp}-{n}") });
-        match std::fs::create_dir(&dir) {
+        match private::new_folder(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("Couldn't create {}: {e}", dir.display())),

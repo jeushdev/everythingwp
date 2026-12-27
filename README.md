@@ -271,12 +271,23 @@ that and doesn't guess. An AI never decides the result.
 
 ### How the answers are checked
 
-Every change to the code is compared with something outside it, and a difference fails the tests:
+Our own tests can't show that an answer is right, only that it hasn't changed. So every change to
+the code is also compared with something outside it, and a difference fails the tests:
 
-- Real Chrome opens 33 awkward pages and a WordPress site as a phone would. The files, images,
-  sizes, compression, browser caching, redirects and wait in the audit have to agree with it.
-- A practice WordPress reports what it really runs with, and the inside checks have to agree.
-- Faults are planted one at a time. Each has to be found, and nothing else.
+| Part of the audit | Compared with |
+| --- | --- |
+| Files, images, sizes, compression, browser caching, missing files, redirects and waiting times | Real Chrome as a phone, on 47 awkward pages and a WordPress site |
+| A file that keeps the page blank | When real Chrome first shows something |
+| Facts from Site Health, a login and the server script | What a practice WordPress says it really runs with |
+| The cause and the list of problems | Faults planted in that WordPress one at a time. Each has to be found, and nothing else |
+
+These parts have only our own tests, so check them more carefully:
+
+- Google's results. They are read from saved examples, not from live tests.
+- Server load, free memory and repeated errors in the PHP log.
+- Updates that are waiting. Only made-up ones have been planted.
+- Old copies in a CDN, bot checks other than the few we rebuilt, and visitors who are far away.
+- The wording of causes and fixes, which is our judgement.
 
 What only a browser can know, such as whether a late image is ever shown, is marked as an estimate
 and never becomes something to fix.
@@ -390,9 +401,10 @@ Add `--help` to any command to see everything it accepts.
 - **It doesn't change the site's content or settings.** It opens pages the way a visitor does,
   and the server script only reads. The one thing it can add is the application password you
   approve for `login`, which it deletes after use unless you choose to save it.
-- **Audits stay on your computer.** There's no account and no tracking. With a Google key,
-  Google receives the address of each page you audit. If you use an AI agent or paste the
-  summary into a chat, that service sees what you give it.
+- **Audits stay on your computer**, and on Mac and Linux only your own user can read them.
+  There's no account and no tracking. With a Google key, Google receives the address of each
+  page you audit. If you use an AI agent or paste the summary into a chat, that service sees
+  what you give it.
 - **Passwords and keys** never go in reports, saved audits or logs. The ones you choose to save
   go in your computer's own password store.
 - **Websites are treated as untrusted.** Reports can't run code, and a site can't send the

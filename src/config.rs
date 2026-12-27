@@ -1,5 +1,6 @@
 //! Settings kept between audits: the brand for reports, and where audits are saved.
 
+use crate::private;
 use base64::Engine;
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Serialize};
@@ -56,10 +57,10 @@ pub fn load() -> Result<Config, String> {
 
 pub fn save(config: &Config) -> Result<PathBuf, String> {
     let dir = config_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    private::folder(&dir)?;
     let path = dir.join("config.toml");
     let text = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+    private::write(&path, &text)?;
     Ok(path)
 }
 

@@ -1,12 +1,13 @@
 //! `everythingwp audit`: collect facts, run the checks, save the results.
 
 use super::login::Collected;
-use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, write, yes};
+use super::{Exit, Outcome, Stop, can_ask, print_json, runtime, yes};
 use crate::audit::{Audit, new_folder};
 use crate::collect::{address, google, server, site_health};
 use crate::config;
 use crate::facts::{FINAL_URL, FactSet, Facts, GOOGLE, PAGE_CUT, PHP_VERSION, Source, Visit, WORDPRESS_SEEN};
 use crate::net::{Client, guard};
+use crate::private;
 use crate::report::{html, json, text};
 use crate::{custom, design, secrets};
 use std::path::{Path, PathBuf};
@@ -273,6 +274,7 @@ pub fn run(args: Args) -> Outcome {
             "Give each check its own id.",
         ));
     }
+    let place = place(&args)?;
     let (mut site_facts, mut warnings) = dashboard(&args, &first, asking)?;
     if let Some(path) = &args.facts {
         collected(path, &first, &mut site_facts, &mut warnings)?;
@@ -337,7 +339,8 @@ pub fn run(args: Args) -> Outcome {
     let used_files = args.info.is_some() || args.status.is_some();
     let mut audit = Audit::new(site_name(&first), args.from.clone(), facts, own_results, warnings);
     audit.proxied = client.proxied();
-    finish(&audit, &args, asking)?;
+    audit.client = args.client.as_deref().map(|c| crate::text::clean(c, 80)).filter(|c| !c.is_empty());
+    finish(&audit, &args, &place, asking)?;
     if used_files && !args.json {
         eprintln!(
             "\nDelete the saved Site Health files when you no longer need them. The Status page holds temporary security codes."
@@ -352,11 +355,19 @@ pub fn run(args: Args) -> Outcome {
     })
 }
 
-fn finish(audit: &Audit, args: &Args, asking: bool) -> Result<(), Stop> {
+/// Where the audit goes and how it looks.
+struct Place {
+    brand: config::Brand,
+    /// The chosen folder, or none for a new one under the site's name.
+    out: Option<PathBuf>,
+    base: PathBuf,
+}
+
+/// Checks that the results can be saved, before any time is spent on the site.
+fn place(args: &Args) -> Result<Place, Stop> {
     let brand = config::load()?.brand;
-    let dir = match &args.out {
+    let base = match &args.out {
         Some(d) => {
-            std::fs::create_dir_all(d).map_err(|e| format!("Couldn't create {}: {e}", d.display()))?;
             if d.join("audit.json").exists() {
                 return Err(Stop::new(
                     Exit::Usage,
@@ -366,16 +377,26 @@ fn finish(audit: &Audit, args: &Args, asking: bool) -> Result<(), Stop> {
             }
             d.clone()
         }
-        None => new_folder(&config::audits_dir()?, audit)?,
+        None => config::audits_dir()?,
+    };
+    private::folder(&base)?;
+    private::check(&base)?;
+    Ok(Place { brand, out: args.out.clone(), base })
+}
+
+fn finish(audit: &Audit, args: &Args, place: &Place, asking: bool) -> Result<(), Stop> {
+    let brand = &place.brand;
+    let dir = match &place.out {
+        Some(d) => d.clone(),
+        None => new_folder(&place.base, audit)?,
     };
     let dir = std::path::absolute(&dir).unwrap_or(dir);
     let (report, technical) = (dir.join("report.html"), dir.join("report-technical.html"));
     let (details, summary) = (dir.join("audit.json"), dir.join("summary.md"));
-    let client = args.client.as_deref();
-    write(&details, &serde_json::to_string_pretty(audit).map_err(|e| e.to_string())?)?;
-    write(&report, &html::render(audit, &brand, html::Version::Client, client))?;
-    write(&technical, &html::render(audit, &brand, html::Version::Technical, client))?;
-    write(&summary, &text::summary(audit))?;
+    private::write(&details, &serde_json::to_string_pretty(audit).map_err(|e| e.to_string())?)?;
+    private::write(&report, &html::render(audit, brand, html::Version::Client, None))?;
+    private::write(&technical, &html::render(audit, brand, html::Version::Technical, None))?;
+    private::write(&summary, &text::summary(audit))?;
     if args.json {
         let files = json::Files { report: &report, technical: &technical, details: &details, summary: &summary };
         print_json(&json::result(audit, Some(&files)));

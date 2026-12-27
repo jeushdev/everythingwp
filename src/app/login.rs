@@ -1,6 +1,6 @@
 //! Commands a person runs themselves, because they ask for a password or key.
 
-use super::{Exit, Outcome, Stop, ask, audit, can_ask, print_out, runtime, write, yes};
+use super::{Exit, Outcome, Stop, ask, audit, can_ask, print_out, runtime, yes};
 use crate::audit::folder_name;
 use crate::collect::wp_login::{self, Login};
 use crate::facts::FactSet;
@@ -166,12 +166,12 @@ pub fn collect(args: &Args) -> Result<PathBuf, Stop> {
         Some(p) => p.clone(),
         None => {
             let dir = config::audits_dir()?.join(folder_name(&site));
-            std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+            crate::private::folder(&dir)?;
             dir.join("facts.json")
         }
     };
     let collected = Collected { format: 1, site: site.clone(), made: Timestamp::now(), facts };
-    write(&path, &serde_json::to_string_pretty(&collected).map_err(|e| e.to_string())?)?;
+    crate::private::write(&path, &serde_json::to_string_pretty(&collected).map_err(|e| e.to_string())?)?;
     Ok(std::path::absolute(&path).unwrap_or(path))
 }
 

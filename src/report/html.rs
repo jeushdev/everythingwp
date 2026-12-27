@@ -69,7 +69,7 @@ pub fn footer(brand: &Brand) -> Html {
 }
 
 pub fn render(a: &Audit, brand: &Brand, version: Version, client_name: Option<&str>) -> String {
-    let who = client_name.map_or_else(|| a.site.clone(), |n| clean(n, 80));
+    let who = client_name.or(a.client.as_deref()).map_or_else(|| a.site.clone(), |n| clean(n, 80));
     let d = &a.diagnosis;
     let many = a.facts.pages.len() > 1;
     let body = html! {

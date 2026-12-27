@@ -13,6 +13,7 @@ pub mod custom;
 pub mod design;
 pub mod facts;
 pub mod net;
+pub mod private;
 pub mod report;
 pub mod secrets;
 pub mod text;

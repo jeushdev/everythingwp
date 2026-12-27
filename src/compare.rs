@@ -96,7 +96,8 @@ impl Comparison {
     }
 }
 
-fn bare(site: &str) -> &str {
+/// A site's name without www, because both lead to the same site.
+pub fn bare(site: &str) -> &str {
     site.trim_start_matches("www.")
 }
 

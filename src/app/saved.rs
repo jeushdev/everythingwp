@@ -1,9 +1,10 @@
 //! Commands that work on saved audits: list them, compare two, or make the reports again.
 
-use super::{Exit, Outcome, Stop, can_ask, print_json, print_out, write};
+use super::{Exit, Outcome, Stop, can_ask, print_json, print_out};
 use crate::audit::{Audit, folder_name};
-use crate::compare::compare;
+use crate::compare::{bare, compare};
 use crate::config;
+use crate::private;
 use crate::report::{compare as pages, html, text};
 use std::path::{Path, PathBuf};
 
@@ -38,14 +39,18 @@ pub struct ListArgs {
     site: Option<String>,
 }
 
-/// The saved audits of one site, oldest first.
+/// The saved audits of one site, oldest first. With and without www is the same site.
 pub fn of_site(site: &str) -> Result<Vec<PathBuf>, String> {
-    let dir = config::audits_dir()?.join(folder_name(site));
-    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("audit.json").is_file()).collect())
-        .unwrap_or_default();
+    let base = config::audits_dir()?;
+    let name = folder_name(site);
+    let name = bare(&name);
+    let mut all: Vec<PathBuf> = [name.to_string(), format!("www.{name}")]
+        .iter()
+        .filter_map(|n| std::fs::read_dir(base.join(n)).ok())
+        .flat_map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("audit.json").is_file()))
+        .collect();
     // Folder names are dates, so they sort by age.
-    all.sort();
+    all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     Ok(all)
 }
 
@@ -79,10 +84,13 @@ pub fn run_compare(args: CompareArgs) -> Outcome {
     };
     let (x, y) = (load(&a)?, load(&b)?);
     let c = compare(&x, &y).map_err(|m| Stop::new(Exit::Usage, m, ""))?;
+    let brand = config::load()?.brand;
+    let newest = if x.made.timestamp() <= y.made.timestamp() { &y } else { &x };
+    let client = args.client.as_deref().or(newest.client.as_deref());
     let later = if x.made.timestamp() <= y.made.timestamp() { &b } else { &a };
     let dir = if later.is_dir() { later.clone() } else { later.parent().map(Path::to_path_buf).unwrap_or_default() };
     let path = std::path::absolute(dir.join("comparison.html")).map_err(|e| e.to_string())?;
-    write(&path, &pages::page(&c, &config::load()?.brand, args.client.as_deref()))?;
+    private::write(&path, &pages::page(&c, &brand, client))?;
     if args.json {
         let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
         v["result"] = if c.comparable { "ok" } else { "not_comparable" }.into();
@@ -108,9 +116,9 @@ pub fn run_report(args: ReportArgs) -> Outcome {
     };
     let brand = config::load()?.brand;
     let client = args.client.as_deref();
-    write(&dir.join("report.html"), &html::render(&a, &brand, html::Version::Client, client))?;
-    write(&dir.join("report-technical.html"), &html::render(&a, &brand, html::Version::Technical, client))?;
-    write(&dir.join("summary.md"), &text::summary(&a))?;
+    private::write(&dir.join("report.html"), &html::render(&a, &brand, html::Version::Client, client))?;
+    private::write(&dir.join("report-technical.html"), &html::render(&a, &brand, html::Version::Technical, client))?;
+    private::write(&dir.join("summary.md"), &text::summary(&a))?;
     print_out(&format!("Made the reports again in {}.", dir.display()));
     Ok(Exit::Worked)
 }
@@ -123,12 +131,13 @@ pub fn run_list(args: ListArgs) -> Outcome {
             .map(|d| {
                 d.flatten()
                     .filter(|e| e.path().is_dir())
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .map(|e| bare(&e.file_name().to_string_lossy()).to_string())
                     .collect()
             })
             .unwrap_or_default(),
     };
     sites.sort();
+    sites.dedup();
     let mut any = false;
     for site in sites {
         for path in of_site(&site)? {

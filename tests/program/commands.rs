@@ -149,3 +149,61 @@ fn help_is_there_for_every_kind_of_access() {
     assert!(ends(&home, &["key", "set"], 3).contains("a person has to run it"));
     assert!(ends(&home, &[], 2).contains("name the website"));
 }
+
+#[test]
+fn a_problem_with_saving_is_found_before_the_first_visit() {
+    let s = site(|_, c| page(c, "<p>hello</p>"));
+    let address = format!("http://127.0.0.1:{}", s.port);
+    let home = new_home();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("a-file"), "x").unwrap();
+    let blocked = home.join("a-file").join("audit");
+    ends(&home, &["audit", &address, "--allow-private", "--out", blocked.to_str().unwrap()], 1);
+    std::fs::write(home.join("config.toml"), "brand = [").unwrap();
+    assert!(ends(&home, &["audit", &address, "--allow-private"], 1).contains("is damaged"));
+    assert!(s.seen.lock().unwrap().is_empty(), "the site was visited for nothing");
+}
+
+#[test]
+fn a_report_made_again_keeps_the_clients_name() {
+    let s = site(|_, c| page(c, "<p>hello</p>"));
+    let home = new_home();
+    let out = home.join("one");
+    let folder = out.to_str().unwrap();
+    let address = format!("http://127.0.0.1:{}", s.port);
+    ends(&home, &["audit", &address, "--allow-private", "--client", "Riverside Bakery", "--out", folder], 0);
+    let named = |name: &str| std::fs::read_to_string(out.join("report.html")).unwrap().contains(name);
+    assert!(named("Riverside Bakery"));
+    ends(&home, &["report", folder], 0);
+    assert!(named("Riverside Bakery"));
+    ends(&home, &["report", folder, "--client", "Hill Bakery"], 0);
+    assert!(named("Hill Bakery") && !named("Riverside Bakery"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let open_to_others = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o077;
+        assert_eq!(open_to_others(&out), 0);
+        for file in std::fs::read_dir(&out).unwrap().flatten() {
+            assert_eq!(open_to_others(&file.path()), 0, "{:?}", file.path());
+        }
+    }
+}
+
+#[test]
+fn audits_with_and_without_www_belong_together() {
+    let s = site(|_, c| page(c, "<p>hello</p>"));
+    let home = new_home();
+    let address = format!("http://127.0.0.1:{}", s.port);
+    for (site, day) in [("x.test", "2026-12-01-100000"), ("www.x.test", "2026-12-02-100000")] {
+        let out = home.join("audits").join(site).join(day);
+        ends(&home, &["audit", &address, "--allow-private", "--out", out.to_str().unwrap()], 0);
+        let saved = out.join("audit.json");
+        let text = std::fs::read_to_string(&saved).unwrap().replace(&format!("127.0.0.1:{}", s.port), site);
+        std::fs::write(&saved, text).unwrap();
+    }
+    for typed in ["x.test", "www.x.test"] {
+        assert!(ends(&home, &["compare", typed], 0).contains("Nothing clearly changed"));
+    }
+    assert_eq!(ends(&home, &["audits"], 0).matches("audits").count(), 2, "each is listed once");
+}
