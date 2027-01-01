@@ -16,13 +16,11 @@ publishes it.
 6. Practise the whole thing. Push a tag that ends in `-rc.1`, as in step 3 below, and try the draft's Windows
    file on a real computer. Delete the draft and the tag afterwards. Don't practise on
    crates.io, because a version there can never be replaced.
-7. Delete the "Not released yet" note near the top of `README.md`, and say in *Questions* which
-   kinds of real sites it has been tried on. Don't name clients.
 
 ## Each time
 
 1. Set the version in `Cargo.toml`, run `cargo build`, and write the date and changes in
-   `CHANGELOG.md`.
+   `CHANGELOG.md`. Change the version in the install line of `README.md` too.
 2. Merge that, and wait for the tests.
 3. Tag it and push the tag:
 
@@ -34,4 +32,6 @@ publishes it.
 4. The *Release* workflow builds every download, records where it was built, and makes a draft
    on the releases page. Download one and try it.
 5. Publish the draft.
-6. Run `cargo publish --dry-run`, look at the list of files, then run `cargo publish`.
+6. To put it on crates.io too, run `cargo publish --dry-run`, look at the list of files, then run
+   `cargo publish`. A version there can never be replaced. Once it's there, the readme can say
+   `cargo install everythingwp`.

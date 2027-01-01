@@ -11,9 +11,6 @@ content or settings.
 This [sample report](docs/sample-report.html) comes from a practice site with faults planted in
 it. Download it and open it in a browser.
 
-> **Not released yet.** The downloads and `cargo install` below start working with the first
-> release. Until then, [build it from the source](#build-it-from-the-source).
-
 **On this page:** [Why use it](#why-use-it) ·
 [Install](#install) ·
 [Your first audit](#your-first-audit) ·
@@ -64,7 +61,11 @@ Windows and macOS warn about the download, because it isn't signed with a paid c
 from and how to open it. It also shows how to
 [use the program from any folder](docs/guide.md#using-it-from-any-folder).
 
-If you have [Rust](https://rustup.rs), you can run `cargo install everythingwp` instead.
+If you have [Rust](https://rustup.rs) 1.89 or newer, you can run this instead:
+
+```
+cargo install --locked --git https://github.com/jeushdev/everythingwp --tag v0.1.0
+```
 
 ### Build it from the source
 
@@ -435,8 +436,9 @@ often far away and with a slow phone. Compare audits made from the same place.
 is read wrongly, please [tell us](CONTRIBUTING.md).
 
 **What has it been tested on?** Practice sites running WordPress 6.8 and 7.2, with faults
-switched on one at a time to see whether it finds each one. It hasn't been tried on many real
-sites yet, so reports of wrong results help a lot.
+switched on one at a time to see whether it finds each one. It has also audited a few real
+WordPress sites, from their address alone. Signing in to a real site, and its hosting server,
+haven't been tried yet, so reports of wrong results help a lot.
 
 **How do I remove it?** Delete the program. The [guide](docs/guide.md#removing-it) shows how to
 clear saved keys, audits and settings too.
