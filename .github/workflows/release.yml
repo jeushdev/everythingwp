@@ -1,6 +1,7 @@
 name: Release
 
-# Builds the downloads for a version tag and puts them in a draft. A person publishes it.
+# Builds the downloads for a version tag and puts them in a draft, which a person publishes. If
+# the release is already there, it adds them to that.
 on:
   push:
     tags: ["v*"]
@@ -28,6 +29,8 @@ jobs:
       - run: |
           pre=""
           case "$GITHUB_REF_NAME" in *-rc.*) pre="--prerelease" ;; esac
+          # Publishing a release on GitHub's website makes the tag too. Then it only needs the files.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
           gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag \
             --title "everythingwp $GITHUB_REF_NAME" \
             --notes "See the [release notes](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md) and the [guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide.md) for how to open it."

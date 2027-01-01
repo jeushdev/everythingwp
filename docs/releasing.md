@@ -32,6 +32,9 @@ publishes it.
 4. The *Release* workflow builds every download, records where it was built, and makes a draft
    on the releases page. Download one and try it.
 5. Publish the draft.
+
+   Without a terminal, replace steps 3 to 5: on the releases page, choose *Draft a new release*,
+   type the new tag and publish it. The downloads are added a few minutes later.
 6. To put it on crates.io too, run `cargo publish --dry-run`, look at the list of files, then run
    `cargo publish`. A version there can never be replaced. Once it's there, the readme can say
    `cargo install everythingwp`.
