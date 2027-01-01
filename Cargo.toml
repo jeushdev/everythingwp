@@ -27,7 +27,7 @@ maud = "0.28"
 opener = "0.9"
 percent-encoding = "2"
 psl = "2"
-rpassword = "7"
+rpassword = "8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 scraper = { version = "0.29", default-features = false }
